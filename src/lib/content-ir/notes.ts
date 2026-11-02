@@ -31,7 +31,7 @@ function walkFiles(dir: string, acc: string[] = []): string[] {
 
 export function listNotes(contentRoot = 'src/content'): NoteSource[] {
   const notes: NoteSource[] = [];
-  for (const collection of ['courses']) {
+  for (const collection of ['courses', 'programming']) {
     const base = join(contentRoot, collection);
     try {
       statSync(base);

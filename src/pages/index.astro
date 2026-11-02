@@ -2,35 +2,44 @@
 import { getCollection } from 'astro:content';
 import BaseLayout from '../layouts/BaseLayout.astro';
 import SiteHeader from '../components/SiteHeader.astro';
-import { publishedNotes } from '../lib/notes';
+import NoteList from '../components/NoteList.astro';
+import { NOTE_SECTIONS, publishedNotes } from '../lib/notes';
 import { site } from '../site';
 
-const courses = publishedNotes(await getCollection('courses'));
+const sections = await Promise.all(
+  NOTE_SECTIONS.map(async (section) => ({
+    ...section,
+    notes: publishedNotes(await getCollection(section.collection), { drafts: import.meta.env.DEV }),
+  })),
+);
 ---
 
 <BaseLayout title={site.title} description={site.description} isHome showFooter={false}>
   <main id="main">
     <article class="content">
       <SiteHeader title={site.title} description={site.description} />
-      <div class="tableofcontent">
-        <h2>Contents</h2>
-        <ol>
-          <li>
-            <b><a class="link" href="/courses/">Courses</a></b>
-            <ol>
-              {
-                courses.map((entry) => (
-                  <li>
-                    <a class="link" href={`/courses/${entry.id}/`}>
-                      {entry.data.title}
-                    </a>
-                  </li>
-                ))
-              }
-            </ol>
-          </li>
-        </ol>
-      </div>
+      {
+        sections.map((section) => (
+          <section class="dir-section">
+            <header class="dir-section-head">
+              <h2>
+                <a class="link" href={section.path}>
+                  {section.label}
+                </a>
+              </h2>
+              <p>{section.description}</p>
+            </header>
+            <NoteList
+              items={section.notes.map((entry) => ({
+                title: entry.data.title,
+                href: `${section.path}${entry.id}/`,
+                description: entry.data.description,
+                date: entry.data.date,
+              }))}
+            />
+          </section>
+        ))
+      }
     </article>
   </main>
 </BaseLayout>

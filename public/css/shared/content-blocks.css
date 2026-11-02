@@ -1,0 +1,709 @@
+.content u {
+    text-decoration: underline;
+}
+
+.content-block {
+    margin: 1.25rem 0;
+}
+
+.content-block .block-caption,
+.content-block figcaption {
+    font-size: 0.9rem;
+    margin-top: 0.4rem;
+    text-align: center;
+    color: var(--text-muted);
+}
+
+.content-block .svg-box {
+    overflow: auto;
+}
+
+.content-block .svg-box svg,
+.content-block.block-diagram svg,
+.content-block.block-plot svg,
+.content-block.block-stat svg,
+.content-block.block-map svg,
+.content-block.block-scene svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    border: var(--block-border, 1.5px solid var(--border-strong));
+    border-radius: 0;
+    background: var(--diagram-paper);
+}
+
+.content-block .svg-box-error {
+    padding: 0;
+}
+
+.block-callout {
+    border: 1px solid var(--border);
+    border-left-width: 4px;
+    border-radius: var(--radius-sm);
+    padding: 0.75rem 1rem;
+    background: var(--bg-muted);
+}
+
+.block-callout .callout-label {
+    font-weight: 700;
+    margin: 0 0 0.5rem;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    font-size: 0.85rem;
+}
+
+.callout-note,
+.callout-info {
+    border-left-color: var(--info);
+}
+
+.callout-warning {
+    border-left-color: var(--warning);
+}
+
+.callout-tip {
+    border-left-color: var(--success);
+}
+
+.callout-danger {
+    border-left-color: var(--danger);
+}
+
+.data-load-error {
+    margin: 0;
+    padding: 0.65rem 0.85rem;
+    border: 1px solid var(--danger);
+    border-radius: var(--radius-sm);
+    background: var(--bg-muted);
+    color: var(--danger);
+}
+
+.data-explorer-switch,
+.dataframe-chrome,
+.json-toolbar {
+    display: none;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    align-items: center;
+    margin-bottom: 0.4rem;
+}
+
+.dataframe-view.is-ready > .dataframe-chrome,
+.json-view.is-ready > .json-toolbar,
+.data-explorer.is-ready > .data-explorer-switch {
+    display: flex;
+}
+
+.dataframe-chrome input[type='search'],
+.json-toolbar input[type='search'] {
+    flex: 1 1 12rem;
+    min-width: 8rem;
+    font: inherit;
+    font-family: var(--font-mono);
+    font-size: 0.85rem;
+    padding: 0.2rem 0.45rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--bg-elevated);
+    color: inherit;
+}
+
+.dataframe-chrome button,
+.json-toolbar button,
+.data-explorer-switch button,
+.dataframe-pager button {
+    font: inherit;
+    font-size: 0.8rem;
+    padding: 0.2rem 0.5rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--bg-muted);
+    color: inherit;
+    cursor: pointer;
+}
+
+.dataframe-chrome button[aria-pressed='true'],
+.data-explorer-switch button[aria-pressed='true'] {
+    border-color: var(--accent);
+    background: var(--accent-muted);
+}
+
+.dataframe-count {
+    font-size: 0.8rem;
+    color: var(--text-muted);
+    white-space: nowrap;
+}
+
+.dataframe-panel {
+    margin-bottom: 0.4rem;
+    padding: 0.45rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--bg-muted);
+}
+
+.dataframe-panel[hidden],
+.dataframe-columns[hidden],
+.dataframe-describe[hidden],
+.dataframe-filter-menu[hidden] {
+    display: none !important;
+}
+
+.dataframe-columns {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem 0.85rem;
+    font-size: 0.85rem;
+}
+
+.dataframe-scroll {
+    overflow: auto;
+    max-height: 24rem;
+    max-width: 100%;
+    border: var(--table-border, var(--block-border));
+    background: transparent;
+}
+
+.content .dataframe-scroll table,
+.content table.dataframe {
+    display: table;
+    overflow: visible;
+    width: max-content;
+    min-width: 100%;
+    margin-bottom: 0;
+    border-collapse: collapse;
+}
+
+.dataframe td,
+.dataframe th,
+.dataframe-scroll td,
+.dataframe-scroll th {
+    font-family: var(--font-mono);
+    font-size: 0.82rem;
+    padding: var(--table-cell-padding, 0.15rem 0.45rem);
+    border: var(--table-border);
+    white-space: nowrap;
+    max-width: 16rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    background: transparent;
+}
+
+.dataframe thead th,
+.dataframe-scroll thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--table-head-bg, var(--bg-page));
+    color: var(--table-head-color, var(--text));
+}
+
+.dataframe .dataframe-index,
+.dataframe-scroll .dataframe-index {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    text-align: right;
+    color: var(--text-muted);
+    background: var(--table-head-bg, var(--bg-page));
+    max-width: 4rem;
+}
+
+.dataframe thead .dataframe-index {
+    z-index: 3;
+}
+
+.dataframe tbody tr:nth-child(even) td,
+.dataframe tbody tr:nth-child(even) .dataframe-index,
+.dataframe-scroll tbody tr:nth-child(even) td,
+.dataframe-scroll tbody tr:nth-child(even) .dataframe-index {
+    background: transparent;
+}
+
+.dataframe-sort {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+    color: inherit;
+}
+
+.dataframe-dtype {
+    font-weight: 400;
+    font-size: 0.7em;
+    color: var(--text-muted);
+}
+
+.dataframe-sort-ind {
+    font-size: 0.7em;
+    color: var(--accent);
+}
+
+.dataframe-filter-composer {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    align-items: center;
+    margin-bottom: 0.4rem;
+}
+
+.dataframe-filter-composer select,
+.dataframe-filter-composer input,
+.dataframe-filter-composer button {
+    font: inherit;
+    font-size: 0.8rem;
+    padding: 0.2rem 0.45rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--bg-elevated);
+    color: inherit;
+}
+
+.dataframe-filter-composer button {
+    background: var(--bg-muted);
+    cursor: pointer;
+}
+
+.dataframe-filter-value-wrap[hidden] {
+    display: none !important;
+}
+
+.dataframe-filter-stack {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+}
+
+.dataframe-filter-stack:empty {
+    display: none;
+}
+
+.dataframe-filter-stack li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.4rem;
+    font-size: 0.85rem;
+}
+
+.dataframe-filter-stack code {
+    font-family: var(--font-mono);
+    font-size: 0.85em;
+}
+
+.dataframe-filter-stack button {
+    font: inherit;
+    font-size: 0.75rem;
+    padding: 0.1rem 0.4rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--bg-elevated);
+    color: inherit;
+    cursor: pointer;
+}
+
+.dataframe-empty {
+    text-align: center;
+    color: var(--text-muted);
+    font-style: italic;
+}
+
+.dataframe-more {
+    margin: 0.35rem 0.5rem;
+    font-size: 0.8rem;
+    color: var(--text-muted);
+}
+
+.dataframe-pager {
+    display: none;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    align-items: center;
+    margin-top: 0.35rem;
+    font-size: 0.8rem;
+    color: var(--text-muted);
+}
+
+.dataframe-view.is-ready > .dataframe-pager {
+    display: flex;
+}
+
+.dataframe-view.is-ready > .dataframe-snapshot,
+.json-view.is-ready > .json-snapshot {
+    display: none;
+}
+
+.data-explorer[data-default='table'] .json-view,
+.data-explorer[data-default='tree'] .dataframe-view,
+.data-explorer.is-table .json-view,
+.data-explorer.is-tree .dataframe-view {
+    display: none;
+}
+
+.data-explorer.is-table .dataframe-view,
+.data-explorer.is-tree .json-view {
+    display: block;
+}
+
+.json-tree {
+    margin: 0.25rem 0;
+}
+
+.json-tree ul {
+    margin: 0.2rem 0 0.2rem 1.2rem;
+    padding: 0;
+    list-style: none;
+}
+
+.json-key {
+    font-family: var(--font-mono);
+    font-weight: 700;
+    margin-right: 0.35rem;
+    cursor: pointer;
+}
+
+.json-type {
+    font-family: var(--font-mono);
+    font-size: 0.8em;
+    color: var(--text-muted);
+    margin-right: 0.4rem;
+}
+
+.json-leaf,
+.json-leaf-row {
+    font-family: var(--font-mono);
+    font-size: 0.9rem;
+}
+
+.json-string {
+    color: var(--syntax-string);
+}
+
+.json-number {
+    color: var(--syntax-number);
+}
+
+.json-bool {
+    color: var(--syntax-keyword);
+}
+
+.json-null {
+    color: var(--text-muted);
+}
+
+.json-match > summary,
+.json-leaf-row.json-match {
+    color: var(--highlight);
+    background: none;
+}
+
+.json-hidden {
+    display: none;
+}
+
+.json-as-table {
+    margin-left: 0.4rem;
+    font-size: 0.75rem;
+}
+
+.json-live {
+    display: none;
+    border: var(--block-border, 1px solid var(--border));
+    border-radius: var(--radius-sm);
+    padding: 0.45rem 0.7rem;
+    background: transparent;
+    overflow: auto;
+    max-height: 28rem;
+}
+
+.json-view.is-ready > .json-live {
+    display: block;
+}
+
+.json-snapshot {
+    margin: 0;
+    padding: 0.6rem 0.75rem;
+    overflow: auto;
+    max-height: 24rem;
+    font-family: var(--font-mono);
+    font-size: 0.8rem;
+    border: 1px solid var(--border);
+    background: var(--code-bg, var(--bg-code));
+}
+
+.json-table-mount {
+    margin: 0.5rem 0 0.25rem;
+}
+
+.dataset-table-wrap {
+    overflow-x: auto;
+}
+
+.dataset-table {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.scene-frames {
+    display: none;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    margin-top: 0.75rem;
+}
+
+.scene-frame {
+    flex: 1 1 30%;
+    min-width: 8rem;
+    margin: 0;
+}
+
+.scene-frame figcaption {
+    font-size: 0.8rem;
+}
+
+.content-clip > :first-child {
+    margin-top: 0;
+}
+
+.interactive-fallback {
+    display: none;
+}
+
+@media print {
+    .scene-live-wrap {
+        display: none;
+    }
+
+    .scene-frames {
+        display: flex;
+    }
+
+    .interactive-live {
+        display: none;
+    }
+
+    .interactive-live:has(.dataframe-snapshot, .json-snapshot, .data-load-error) {
+        display: block;
+    }
+
+    .interactive-fallback {
+        display: block;
+    }
+
+    .interactive-live:has(.dataframe-snapshot, .json-snapshot, .data-load-error) + .interactive-fallback {
+        display: none;
+    }
+
+    .dataframe-chrome,
+    .dataframe-live,
+    .dataframe-pager,
+    .dataframe-panel,
+    .json-toolbar,
+    .json-live,
+    .data-explorer-switch,
+    .json-table-mount {
+        display: none !important;
+    }
+
+    .dataframe-snapshot,
+    .json-snapshot,
+    .dataframe-view.is-ready > .dataframe-snapshot,
+    .json-view.is-ready > .json-snapshot {
+        display: block !important;
+        max-height: none !important;
+        overflow: visible !important;
+    }
+
+    .dataframe-scroll {
+        max-height: none;
+        overflow: visible;
+    }
+
+    .data-explorer[data-default='table'] .json-view,
+    .data-explorer[data-default='tree'] .dataframe-view {
+        display: none !important;
+    }
+}
+
+.article-player-video {
+    position: fixed;
+    right: 1rem;
+    bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
+    z-index: 1001;
+    width: min(320px, calc(100vw - 2rem));
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-md);
+}
+
+.article-player-video video {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+
+.content [data-ir-id] {
+    scroll-margin-top: 5rem;
+    scroll-margin-bottom: 2rem;
+}
+
+.content [data-ir-id].ir-active {
+    outline: none;
+}
+
+.block-derivation .derivation-stack {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--bg-muted);
+    padding: 0.65rem 0.85rem;
+    overflow-x: auto;
+}
+
+.block-derivation .derivation-row {
+    position: relative;
+    min-height: 2.5rem;
+}
+
+.block-derivation .derivation-row + .derivation-row {
+    margin-top: 0.35rem;
+}
+
+.content .block-derivation .katex-display {
+    border: none;
+    background: transparent;
+    padding: 0.2rem 0;
+    margin: 0;
+    border-radius: 0;
+}
+
+.content .block-derivation .katex-display,
+.content .block-derivation .katex-display > .katex,
+.content .block-derivation .katex-display .katex-html,
+.content .block-derivation .katex-display .base {
+    white-space: nowrap;
+}
+
+.block-derivation .derivation-stage {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    overflow: visible;
+}
+
+.block-derivation .derivation-frame {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.block-derivation .derivation-overlay {
+    position: absolute;
+    inset: 0;
+    overflow: visible;
+    z-index: 1;
+}
+
+.block-derivation .derivation-flyer {
+    pointer-events: none;
+    will-change: transform, opacity;
+    backface-visibility: hidden;
+}
+
+.derivation-js .derivation-track {
+    position: relative;
+}
+
+.derivation-js .derivation-pin {
+    position: sticky;
+    top: 4.5rem;
+    z-index: 1;
+}
+
+.derivation-js .derivation-scroll-pad {
+    height: calc(var(--derivation-beats, 1) * 28vh);
+    pointer-events: none;
+}
+
+.derivation-js .derivation-row.is-active .derivation-kept {
+    visibility: hidden;
+}
+
+.derivation-js .derivation-row.is-pending .derivation-kept {
+    visibility: hidden;
+}
+
+.derivation-js .derivation-row.is-pending:not(.is-next):not(:first-child) {
+    min-height: 0;
+    margin-top: 0;
+    height: 0;
+    overflow: hidden;
+}
+
+@media print {
+    .derivation-stage,
+    .derivation-hops,
+    .derivation-scroll-pad {
+        display: none !important;
+    }
+
+    .derivation-js .derivation-pin {
+        position: static !important;
+    }
+
+    .derivation-js .derivation-row .derivation-kept,
+    .block-derivation .derivation-kept {
+        visibility: visible !important;
+    }
+
+    .derivation-js .derivation-row.is-pending {
+        height: auto !important;
+        overflow: visible !important;
+        min-height: 2.5rem !important;
+        margin-top: 0.35rem !important;
+    }
+}
+
+.content .ir-word.ir-word-active {
+    background: var(--highlight-bg, none);
+    color: var(--highlight-fg, var(--highlight));
+    box-shadow: var(--highlight-box, none);
+    box-decoration-break: clone;
+    -webkit-box-decoration-break: clone;
+}
+
+.content .ir-word.ir-word-active * {
+    background: transparent;
+    color: inherit;
+    box-shadow: none;
+}
+
+.content .ir-block-active {
+    background: var(--highlight-block-bg, none);
+    color: var(--highlight-block-fg, var(--highlight-fg, var(--highlight)));
+    box-shadow: var(--highlight-block-box, none);
+}
+
+.content .ir-block-active * {
+    background: transparent;
+    color: inherit;
+}
+
+@media print {
+    .article-player,
+    .article-player-video {
+        display: none !important;
+    }
+}

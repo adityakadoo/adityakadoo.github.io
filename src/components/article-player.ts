@@ -198,10 +198,11 @@ export function initArticlePlayer(root: HTMLElement): void {
   const videoUrl = root.dataset.videoUrl || '';
   const duration = cues[cues.length - 1]?.end ?? 0;
 
-  const playBtn = root.querySelector<HTMLButtonElement>('[data-player-play]')!;
+  const playBtn = document.querySelector<HTMLButtonElement>('[data-player-play]');
   const videoWrap = root.querySelector<HTMLElement>('[data-player-video]');
   const videoEl = root.querySelector<HTMLVideoElement>('video');
   const audioEl = root.querySelector<HTMLAudioElement>('audio');
+  if (!playBtn) return;
 
   if (audioUrl && audioEl) audioEl.src = audioUrl;
   if (videoUrl && videoEl) videoEl.src = videoUrl;

@@ -1,0 +1,151 @@
+.content-block .block-caption,
+.content-block figcaption {
+    font-style: italic;
+    text-align: center;
+    color: var(--text);
+}
+
+.content-block .svg-box svg,
+.content-block.block-diagram svg,
+.content-block.block-plot svg,
+.content-block.block-stat svg,
+.content-block.block-map svg,
+.content-block.block-scene svg,
+.content-block.block-graph svg,
+.plot-box svg,
+.stat-box svg,
+.map-box svg {
+    border: 1.5px solid var(--text);
+    border-radius: 0;
+    background: var(--diagram-paper);
+}
+
+.content-clip {
+    border: 1.5px solid var(--text);
+    padding: 0.6rem 0.75rem;
+}
+
+.block-callout,
+.data-load-error {
+    border: 1px solid var(--border);
+    border-left-width: 3px;
+    border-radius: 0;
+    background: var(--bg-elevated);
+    color: var(--text);
+}
+
+.callout-note,
+.callout-info {
+    border-left-color: var(--info);
+}
+
+.callout-warning {
+    border-left-color: var(--warning);
+}
+
+.callout-tip {
+    border-left-color: var(--success);
+}
+
+.callout-danger,
+.data-load-error {
+    border-left-color: var(--danger);
+}
+
+.block-callout .callout-label {
+    letter-spacing: 0;
+    text-transform: none;
+    font-variant: small-caps;
+}
+
+.dataframe-chrome input,
+.json-toolbar input,
+.dataframe-filter-menu input,
+.dataframe-filter-menu select,
+.dataframe-chrome button,
+.json-toolbar button,
+.data-explorer-switch button,
+.dataframe-pager button,
+.dataframe-filter-menu button {
+    border: 1px solid var(--text);
+    border-radius: 0;
+    background: var(--bg);
+}
+
+.dataframe-chrome button[aria-pressed='true'],
+.data-explorer-switch button[aria-pressed='true'] {
+    background: var(--text);
+    color: var(--text-inverse);
+    border-color: var(--text);
+}
+
+.dataframe-scroll,
+.json-live,
+.json-snapshot,
+.dataframe-panel {
+    border: 1px solid var(--text);
+    border-radius: 0;
+}
+
+.dataframe thead th,
+.dataframe-scroll thead th {
+    background: var(--table-head-bg);
+    color: var(--table-head-color);
+}
+
+.dataframe .dataframe-index,
+.dataframe-scroll .dataframe-index {
+    background: var(--bg-muted);
+}
+
+.block-derivation .derivation-stack {
+    border: 1.5px solid var(--border-strong);
+    border-radius: 0;
+    background: var(--bg-elevated);
+}
+
+pre.mermaid {
+    border: 1.5px solid var(--text);
+    background: var(--bg);
+    padding: 0.5rem;
+}
+
+pre.mermaid .node rect,
+pre.mermaid .node polygon,
+pre.mermaid .node circle,
+pre.mermaid .cluster rect {
+    fill: var(--diagram-paper);
+    stroke: var(--diagram-1);
+    rx: 0;
+    ry: 0;
+}
+
+pre.mermaid .edgePath .path,
+pre.mermaid .flowchart-link,
+pre.mermaid line {
+    stroke: var(--diagram-2);
+}
+
+pre.mermaid .arrowheadPath,
+pre.mermaid marker path {
+    fill: var(--diagram-ink);
+    stroke: var(--diagram-ink);
+}
+
+pre.mermaid .nodeLabel,
+pre.mermaid .edgeLabel,
+pre.mermaid .label {
+    color: var(--diagram-ink);
+    font-family: var(--font-body);
+}
+
+.content .ir-word.ir-word-active,
+.content .ir-word.ir-word-active *,
+.content .ir-block-active,
+.content .ir-block-active * {
+    color: inherit;
+}
+
+.content .ir-word.ir-word-active {
+    padding: 0 0.14em;
+}

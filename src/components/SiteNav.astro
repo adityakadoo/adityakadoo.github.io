@@ -1,6 +1,6 @@
 ---
 import { getCollection } from 'astro:content';
-import { publishedNotes, withTrailingSlash } from '../lib/notes';
+import { NOTE_SECTIONS, nearbyNav, publishedNotes, withTrailingSlash } from '../lib/notes';
 import { site } from '../site';
 import { buildTocTree, type TocHeading } from '../lib/toc';
 import TocList from './TocList.astro';
@@ -10,65 +10,63 @@ interface Props {
 }
 
 const { headings = [] } = Astro.props;
-const courses = publishedNotes(await getCollection('courses'));
+const drafts = import.meta.env.DEV;
+const sections = await Promise.all(
+  NOTE_SECTIONS.map(async (section) => ({
+    label: section.label,
+    href: section.path,
+    notes: publishedNotes(await getCollection(section.collection), { drafts }).map((entry) => {
+      const href = `${section.path}${entry.id}/`;
+      const path = withTrailingSlash(Astro.url.pathname);
+      return {
+        label: entry.data.title,
+        href,
+        current: path === href || path.startsWith(href),
+      };
+    }),
+  })),
+);
 const toc = headings.length ? buildTocTree(headings) : [];
 const path = withTrailingSlash(Astro.url.pathname);
-const coursesIndex = path === '/courses/';
-const onCourses = path === '/courses/' || path.startsWith('/courses/');
+const { ancestors, peers, peerLabel } = nearbyNav(path, sections, site.title);
 ---
 
 <div class="site-nav-shell">
-  <button
-    type="button"
-    class="nav-toggle"
-    aria-expanded="false"
-    aria-controls="site-nav-panel"
-    aria-label="Open menu"
-  >
-    <span class="nav-toggle-bars" aria-hidden="true"></span>
-  </button>
   <div class="site-nav-backdrop" data-nav-backdrop hidden></div>
-  <nav class="site-nav" id="site-nav-panel" aria-label="Site">
+  <nav class="site-nav" id="site-nav-panel" aria-label="Nearby pages">
     <div class="site-nav-scroll">
-      <div class="site-nav-block">
-        <ul class="nav-tree">
-          <li>
-            <details open>
-              <summary>
-                <a class="link site-home" href="/" aria-current={path === '/' ? 'page' : undefined}>
-                  {site.title}
-                </a>
-              </summary>
-              <ul>
+      {
+        ancestors.length > 0 && (
+          <div class="site-nav-block">
+            <p class="nav-label">Up</p>
+            <ol class="nav-trail">
+              {ancestors.map((item) => (
                 <li>
-                  <details open={onCourses}>
-                    <summary>
-                      <a class="link" href="/courses/" aria-current={coursesIndex ? 'page' : undefined}>
-                        Courses
-                      </a>
-                    </summary>
-                    <ul>
-                      {
-                        courses.map((entry) => {
-                          const href = `/courses/${entry.id}/`;
-                          const current = path === href || path.startsWith(`/courses/${entry.id}/`);
-                          return (
-                            <li>
-                              <a class="link" href={href} aria-current={current ? 'page' : undefined}>
-                                {entry.data.title}
-                              </a>
-                            </li>
-                          );
-                        })
-                      }
-                    </ul>
-                  </details>
+                  <a class="link" href={item.href}>
+                    {item.label}
+                  </a>
                 </li>
-              </ul>
-            </details>
-          </li>
-        </ul>
-      </div>
+              ))}
+            </ol>
+          </div>
+        )
+      }
+      {
+        peers.length > 0 && (
+          <div class="site-nav-block">
+            <p class="nav-label">{peerLabel}</p>
+            <ul class="nav-peers">
+              {peers.map((item) => (
+                <li>
+                  <a class="link" href={item.href} aria-current={item.current ? 'page' : undefined}>
+                    {item.label}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )
+      }
       {
         toc.length > 0 && (
           <nav class="page-toc tableofcontent" aria-label="On this page">
@@ -78,21 +76,6 @@ const onCourses = path === '/courses/' || path.startsWith('/courses/');
         )
       }
     </div>
-    <label class="theme-switch">
-      <span>Theme</span>
-      <select id="theme" name="theme">
-        {
-          site.themes.map((theme) => {
-            const value = theme.toLowerCase();
-            return (
-              <option value={value} selected={value === site.defaultTheme}>
-                {theme}
-              </option>
-            );
-          })
-        }
-      </select>
-    </label>
   </nav>
 </div>
 
@@ -104,6 +87,7 @@ const onCourses = path === '/courses/' || path.startsWith('/courses/');
 
   function setNavOpen(open: boolean) {
     document.documentElement.classList.toggle('nav-open', open);
+    if (open) document.documentElement.classList.remove('chrome-hidden');
     toggle?.setAttribute('aria-expanded', String(open));
     toggle?.setAttribute('aria-label', open ? 'Close menu' : 'Open menu');
     if (backdrop) backdrop.hidden = !open;
@@ -118,7 +102,7 @@ const onCourses = path === '/courses/' || path.startsWith('/courses/');
   });
   panel?.addEventListener('click', (event) => {
     const link = (event.target as HTMLElement | null)?.closest('a');
-    if (!link || !window.matchMedia('(max-width: 767px)').matches) return;
+    if (!link) return;
     setNavOpen(false);
   });
 

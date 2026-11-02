@@ -2,7 +2,10 @@
 import Katex from '../components/Katex.astro';
 import SiteFooter from '../components/SiteFooter.astro';
 import SiteNav from '../components/SiteNav.astro';
+import SiteChrome from '../components/SiteChrome.astro';
+import Breadcrumbs from '../components/Breadcrumbs.astro';
 import { site } from '../site';
+import { themeStylesheet } from '../lib/appearance';
 import type { TocHeading } from '../lib/toc';
 
 interface Props {
@@ -24,10 +27,12 @@ const {
 } = Astro.props;
 
 const pageTitle = Astro.props.isHome ? site.title : `${title} - ${site.title}`;
+const themeIds = site.themes.map((theme) => theme.id);
+const schemePrefs = site.schemes.map((scheme) => scheme.id);
 ---
 
 <!doctype html>
-<html lang="en" data-theme={site.defaultTheme} data-math={math ? 'true' : 'false'}>
+<html lang="en" data-theme={site.defaultTheme} data-scheme="light" data-scheme-pref={site.defaultScheme} data-math={math ? 'true' : 'false'}>
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -35,74 +40,64 @@ const pageTitle = Astro.props.isHome ? site.title : `${title} - ${site.title}`;
     <meta name="author" content={site.author} />
     <meta name="description" content={description} />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="/css/base.css" />
-    <link rel="stylesheet" href="/css/latex.css" id="theme-stylesheet" />
-    <link rel="stylesheet" href="/css/content-blocks.css" />
+    <link rel="stylesheet" href="/css/shared/layout.css" />
+    <link rel="stylesheet" href="/css/shared/content-blocks.css" />
+    <link rel="stylesheet" href={themeStylesheet(site.defaultTheme)} id="theme-stylesheet" />
     <title>{pageTitle}</title>
     <link rel="canonical" href={new URL(Astro.url.pathname, Astro.site)} />
     <Katex />
-    <script is:inline>
+    <script is:inline define:vars={{ themeIds, schemePrefs, defaultTheme: site.defaultTheme, defaultScheme: site.defaultScheme }}>
       (function () {
         var params = new URLSearchParams(location.search);
-        var raw = (params.get('theme') || localStorage.getItem('scrolls-theme') || 'latex').toLowerCase();
-        var theme = raw === 'html' ? 'html' : 'latex';
-        document.documentElement.dataset.theme = theme;
+        var theme = String(params.get('theme') || localStorage.getItem('scrolls-theme') || defaultTheme).toLowerCase();
+        if (theme === 'instagram' || theme === 'modern' || theme === 'pokedex') theme = defaultTheme;
+        if (themeIds.indexOf(theme) < 0) theme = defaultTheme;
+        var pref = String(params.get('scheme') || defaultScheme).toLowerCase();
+        if (schemePrefs.indexOf(pref) < 0) pref = defaultScheme;
+        var scheme = pref === 'light' || pref === 'dark'
+          ? pref
+          : window.matchMedia('(prefers-color-scheme: dark)').matches
+            ? 'dark'
+            : 'light';
+        var root = document.documentElement;
+        root.dataset.theme = theme;
+        root.dataset.scheme = scheme;
+        root.dataset.schemePref = pref;
         var link = document.getElementById('theme-stylesheet');
-        if (link) link.href = '/css/' + theme + '.css';
+        if (link) link.href = '/css/themes/' + theme + '/index.css';
       })();
     </script>
   </head>
   <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <SiteChrome />
     <slot name="player" />
     <div id="wrapper">
       <SiteNav headings={headings} />
       <div id="page">
+        <Breadcrumbs />
         <slot />
         {showFooter && <SiteFooter />}
       </div>
     </div>
     <script>
-      const select = document.getElementById('theme') as HTMLSelectElement | null;
-      const stylesheet = document.getElementById('theme-stylesheet') as HTMLLinkElement | null;
-      const root = document.documentElement;
+      import { initAppearance } from '../lib/appearance-client';
+      import { initDataframes } from '../components/dataframe-viewer';
+      import { initJsonTrees } from '../components/json-viewer';
 
-      function applyTheme(raw: string) {
-        const theme = raw.toLowerCase() === 'html' ? 'html' : 'latex';
-        root.dataset.theme = theme;
-        if (stylesheet) stylesheet.href = `/css/${theme}.css`;
-        localStorage.setItem('scrolls-theme', theme);
-        if (select) select.value = theme;
-      }
-
-      if (select && stylesheet) {
-        applyTheme(root.dataset.theme || select.value || 'latex');
-        select.addEventListener('change', () => applyTheme(select.value));
-      }
-
-      document.querySelectorAll<HTMLElement>('.dataset-table-wrap').forEach((wrap) => {
-        wrap.querySelectorAll<HTMLButtonElement>('button[data-sort]').forEach((btn, col) => {
-          btn.addEventListener('click', () => {
-            const tbody = wrap.querySelector('tbody');
-            if (!tbody) return;
-            const rows = [...tbody.rows];
-            const dir = btn.dataset.dir === 'asc' ? -1 : 1;
-            btn.dataset.dir = dir === 1 ? 'asc' : 'desc';
-            rows.sort(
-              (a, b) =>
-                (a.cells[col]?.textContent ?? '').localeCompare(b.cells[col]?.textContent ?? '', undefined, {
-                  numeric: true,
-                }) * dir,
-            );
-            for (const row of rows) tbody.append(row);
-          });
-        });
-      });
+      initAppearance();
+      initDataframes();
+      initJsonTrees();
+    </script>
+    <script>
+      import { initDerivations } from '../components/derivation-player';
+      initDerivations();
     </script>
     <script is:inline type="module">
       const nodes = document.querySelectorAll('pre.mermaid');
       if (nodes.length) {
         const mermaid = (await import('https://cdn.jsdelivr.net/npm/mermaid@11/+esm')).default;
-        mermaid.initialize({ startOnLoad: false, theme: 'neutral' });
+        mermaid.initialize({ startOnLoad: false, theme: 'base' });
         await mermaid.run({ nodes });
       }
     </script>

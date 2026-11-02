@@ -5,8 +5,21 @@ export const site = {
   authorEmail: 'aditya1449kadoo@gmail.com',
   since: '2022',
   dateFormat: 'en-CA' as const,
-  themes: ['Latex', 'HTML'] as const,
-  defaultTheme: 'latex',
+  themes: [
+    { id: 'latex', label: 'Latex' },
+    { id: 'html', label: 'HTML' },
+  ] as const,
+  schemes: [
+    { id: 'system', label: 'System' },
+    { id: 'light', label: 'Light' },
+    { id: 'dark', label: 'Dark' },
+  ] as const,
+  defaultTheme: 'latex' as const,
+  defaultScheme: 'system' as const,
   footnote:
     'Follow me on <a class="link" href="https://github.com/adityakadoo">GitHub</a> | <a class="link" href="https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh" target="_blank" rel="noopener">CC BY-NC-SA 4.0</a>',
 };
+
+export type ThemeId = (typeof site.themes)[number]['id'];
+export type SchemePref = (typeof site.schemes)[number]['id'];
+export type ColorScheme = 'light' | 'dark';

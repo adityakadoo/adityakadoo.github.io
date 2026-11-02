@@ -1,27 +1,22 @@
 ---
 import type { CollectionEntry } from 'astro:content';
-import { publishedNotes } from '../lib/notes';
+import { publishedNotes, type NoteCollection } from '../lib/notes';
+import NoteList from './NoteList.astro';
 
 interface Props {
-  entries: CollectionEntry<'courses'>[];
+  entries: CollectionEntry<NoteCollection>[];
   basePath: string;
 }
 
 const { entries, basePath } = Astro.props;
-const notes = publishedNotes(entries);
+const notes = publishedNotes(entries, { drafts: import.meta.env.DEV });
 ---
 
-<div class="tableofcontent">
-  <h2>Contents</h2>
-  <ol>
-    {
-      notes.map((entry) => (
-        <li>
-          <a class="link" href={`${basePath}/${entry.id}/`}>
-            {entry.data.title}
-          </a>
-        </li>
-      ))
-    }
-  </ol>
-</div>
+<NoteList
+  items={notes.map((entry) => ({
+    title: entry.data.title,
+    href: `${basePath}/${entry.id}/`,
+    description: entry.data.description,
+    date: entry.data.date,
+  }))}
+/>

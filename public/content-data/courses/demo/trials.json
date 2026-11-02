@@ -1,0 +1,8 @@
+[
+  { "trial": 1, "epsilon": 0.1, "regret": 12.4, "best": true },
+  { "trial": 2, "epsilon": 0.1, "regret": 9.8, "best": false },
+  { "trial": 3, "epsilon": 0.05, "regret": 7.1, "best": true },
+  { "trial": 4, "epsilon": 0.05, "regret": 11.0, "best": false },
+  { "trial": 5, "epsilon": 0.2, "regret": 18.6, "best": false },
+  { "trial": 6, "epsilon": 0.01, "regret": 6.2, "best": true }
+]

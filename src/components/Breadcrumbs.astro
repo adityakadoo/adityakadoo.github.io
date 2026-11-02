@@ -1,0 +1,47 @@
+---
+import { getCollection } from 'astro:content';
+import { NOTE_SECTIONS, breadcrumbs, publishedNotes, withTrailingSlash } from '../lib/notes';
+import { site } from '../site';
+
+const path = withTrailingSlash(Astro.url.pathname);
+const hide = path === '/';
+const titles: Record<string, string> = {};
+
+if (!hide) {
+  for (const section of NOTE_SECTIONS) {
+    titles[section.path] = section.label;
+    const notes = publishedNotes(await getCollection(section.collection), { drafts: import.meta.env.DEV });
+    for (const note of notes) {
+      titles[`${section.path}${note.id}/`] = note.data.title;
+    }
+  }
+}
+
+const crumbs = hide
+  ? []
+  : breadcrumbs(path).map((crumb) => ({
+      ...crumb,
+      label: titles[crumb.href] ?? crumb.label,
+    }));
+---
+
+{
+  !hide && crumbs.length > 0 && (
+    <nav class="breadcrumbs" aria-label="Breadcrumb">
+      <ol>
+        <li>
+          <a href="/">{site.title}</a>
+        </li>
+        {crumbs.map((crumb, index) => (
+          <li>
+            {index === crumbs.length - 1 ? (
+              <span aria-current="page">{crumb.label}</span>
+            ) : (
+              <a href={crumb.href}>{crumb.label}</a>
+            )}
+          </li>
+        ))}
+      </ol>
+    </nav>
+  )
+}

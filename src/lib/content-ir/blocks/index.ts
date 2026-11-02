@@ -7,20 +7,20 @@ import { mapAdapter } from './map';
 import { mermaidAdapter } from './mermaid';
 import { plotAdapter } from './plot';
 import { sceneAdapter } from './scene';
-
-let registered = false;
+import { derivationAdapter } from './derivation';
+import { statAdapter } from './stat';
 
 export function registerAllBlocks(): void {
-  if (registered) return;
   registerBlock(diagramAdapter);
   registerBlock(calloutAdapter);
   registerBlock(clipAdapter);
   registerBlock(plotAdapter);
+  registerBlock(statAdapter);
   registerBlock(mermaidAdapter);
   registerBlock(mapAdapter);
   registerBlock(sceneAdapter);
   registerBlock(interactiveAdapter);
-  registered = true;
+  registerBlock(derivationAdapter);
 }
 
 registerAllBlocks();

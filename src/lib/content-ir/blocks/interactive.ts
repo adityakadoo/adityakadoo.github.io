@@ -1,75 +1,31 @@
+import { looksLikeCsv } from '../data/csv';
+import {
+  frameFromCsv,
+  frameFromObjects,
+  frameFromSpec,
+  isTabular,
+  jsonDataOf,
+  type DataFrame,
+} from '../data/frame';
+import { jsonViewHtml } from '../data/json-html';
+import { loadDataFile } from '../data/load';
+import { dataframeSnapshotHtml } from '../data/table-html';
 import { escapeHtml } from '../html';
-import { asRecord, parseBlockBody } from '../parse-body';
+import { asRecord, asString, parseBlockBody, scalarProps } from '../parse-body';
 import type { BlockAdapter, Visual } from '../types';
 import { cardVisual } from '../visuals';
 
-function jsonTree(value: unknown, depth = 0): string {
-  if (value == null) return `<span class="json-leaf">null</span>`;
-  if (typeof value !== 'object') {
-    return `<span class="json-leaf">${escapeHtml(JSON.stringify(value))}</span>`;
-  }
-  if (Array.isArray(value)) {
-    if (value.length === 0) return `<span class="json-leaf">[]</span>`;
-    const items = value
-      .map((item, i) => `<li><span class="json-key">${i}</span> ${jsonTree(item, depth + 1)}</li>`)
-      .join('');
-    return `<details ${depth < 1 ? 'open' : ''} class="json-tree"><summary>Array (${value.length})</summary><ul>${items}</ul></details>`;
-  }
-  const entries = Object.entries(value as Record<string, unknown>);
-  if (entries.length === 0) return `<span class="json-leaf">{}</span>`;
-  const items = entries
-    .map(([k, v]) => `<li><span class="json-key">${escapeHtml(k)}</span> ${jsonTree(v, depth + 1)}</li>`)
-    .join('');
-  return `<details ${depth < 1 ? 'open' : ''} class="json-tree"><summary>Object (${entries.length})</summary><ul>${items}</ul></details>`;
-}
+type ViewKind = 'dataset' | 'json-tree';
 
-function columnsOf(spec: Record<string, unknown>): string[] {
-  if (Array.isArray(spec.columns)) return spec.columns.map(String);
-  const rows = spec.rows;
-  if (Array.isArray(rows) && rows[0] && typeof rows[0] === 'object' && !Array.isArray(rows[0])) {
-    return Object.keys(rows[0] as object);
-  }
-  return [];
-}
-
-function rowsOf(spec: Record<string, unknown>, columns: string[]): unknown[][] {
-  const rows = spec.rows;
-  if (!Array.isArray(rows)) return [];
-  return rows.map((row) => {
-    if (Array.isArray(row)) return row;
-    const rec = asRecord(row);
-    return columns.map((c) => rec[c]);
-  });
-}
-
-function statsHtml(columns: string[], rows: unknown[][]): string {
-  if (rows.length === 0) return '';
-  const bits: string[] = [`<p class="dataset-stats">${rows.length} rows × ${columns.length} columns.`];
-  for (let c = 0; c < columns.length; c++) {
-    const nums = rows.map((r) => Number(r[c])).filter((n) => Number.isFinite(n));
-    if (nums.length < 2) continue;
-    const mean = nums.reduce((a, b) => a + b, 0) / nums.length;
-    bits.push(`${escapeHtml(columns[c])} mean ${mean.toFixed(2)}`);
-  }
-  bits.push('</p>');
-  return bits.join(' ');
-}
-
-function tableHtml(columns: string[], rows: unknown[][], id: string): string {
-  const head = columns.map((c) => `<th><button type="button" data-sort="${escapeHtml(c)}">${escapeHtml(c)}</button></th>`).join('');
-  const body = rows
-    .slice(0, 200)
-    .map(
-      (row) =>
-        `<tr>${row.map((cell) => `<td>${escapeHtml(String(cell ?? ''))}</td>`).join('')}</tr>`,
-    )
-    .join('');
-  return `<div class="dataset-table-wrap" data-interactive-id="${escapeHtml(id)}">
-    <table class="dataset-table">
-      <thead><tr>${head}</tr></thead>
-      <tbody>${body}</tbody>
-    </table>
-  </div>`;
+interface ParsedData {
+  kind: ViewKind;
+  source: string;
+  caption: string;
+  error?: string;
+  frame?: DataFrame;
+  tree?: unknown;
+  dual?: boolean;
+  defaultView?: 'table' | 'tree';
 }
 
 function fallbackPoster(block: { poster?: string; caption?: string; name: string }): string {
@@ -79,41 +35,158 @@ function fallbackPoster(block: { poster?: string; caption?: string; name: string
   return `<p class="interactive-fallback">${escapeHtml(block.caption || 'Interactive figure — see the live page.')}</p>`;
 }
 
+function errorHtml(message: string): string {
+  return `<p class="data-load-error" role="alert">${escapeHtml(message)}</p>`;
+}
+
+function explorerHtml(table: string, tree: string, defaultView: 'table' | 'tree'): string {
+  return `<div class="data-explorer" data-default="${defaultView}">
+      <div class="data-explorer-switch dataframe-chrome" role="tablist" aria-label="Data view">
+        <button type="button" data-view="table" aria-pressed="${defaultView === 'table' ? 'true' : 'false'}">Table</button>
+        <button type="button" data-view="tree" aria-pressed="${defaultView === 'tree' ? 'true' : 'false'}">Tree</button>
+      </div>
+      ${table}
+      ${tree}
+    </div>`;
+}
+
+function langHint(lang: string, specKind: string): 'dataset' | 'csv' | 'json-tree' | 'json' | 'interactive' {
+  if (lang === 'dataset' || lang === 'csv' || lang === 'json-tree' || lang === 'json') return lang;
+  if (specKind === 'dataset' || specKind === 'csv' || specKind === 'json-tree' || specKind === 'json') {
+    return specKind;
+  }
+  return 'interactive';
+}
+
+function parseData(
+  input: { lang: string; value: string; attributes: Record<string, string> },
+  spec: Record<string, unknown>,
+  json: unknown,
+): ParsedData {
+  const src = asString(spec.src || input.attributes.src);
+  const caption = asString(spec.caption || input.attributes.caption);
+  const hint = langHint(input.lang, asString(spec.kind));
+  const prefersTree = hint === 'json-tree';
+
+  if (src) {
+    const loaded = loadDataFile(src);
+    if (!loaded.ok) {
+      return {
+        kind: prefersTree ? 'json-tree' : 'dataset',
+        source: src,
+        caption: caption || src,
+        error: loaded.error,
+      };
+    }
+    if (loaded.format === 'csv') {
+      return {
+        kind: 'dataset',
+        source: src,
+        caption: caption || src,
+        frame: frameFromCsv(loaded.text),
+      };
+    }
+    const value = loaded.value;
+    if (isTabular(value)) {
+      return {
+        kind: prefersTree ? 'json-tree' : 'dataset',
+        source: src,
+        caption: caption || src,
+        frame: frameFromObjects(value),
+        tree: value,
+        dual: true,
+        defaultView: prefersTree ? 'tree' : 'table',
+      };
+    }
+    const fromSpec = frameFromSpec(asRecord(value));
+    if (fromSpec && !prefersTree) {
+      return { kind: 'dataset', source: src, caption: caption || src, frame: fromSpec };
+    }
+    return {
+      kind: 'json-tree',
+      source: src,
+      caption: caption || src,
+      tree: value,
+      defaultView: 'tree',
+    };
+  }
+
+  if ((hint === 'csv' || hint === 'interactive') && looksLikeCsv(input.value)) {
+    return {
+      kind: 'dataset',
+      source: 'inline-csv',
+      caption: caption || 'csv figure',
+      frame: frameFromCsv(input.value),
+    };
+  }
+
+  const fromSpec = frameFromSpec(spec);
+  if (fromSpec && !prefersTree) {
+    return {
+      kind: 'dataset',
+      source: 'dataset',
+      caption: caption || 'dataset figure',
+      frame: fromSpec,
+    };
+  }
+
+  const tree = jsonDataOf(spec, json);
+  if (isTabular(tree)) {
+    return {
+      kind: prefersTree ? 'json-tree' : 'dataset',
+      source: 'json',
+      caption: caption || (prefersTree ? 'json figure' : 'dataset figure'),
+      frame: frameFromObjects(tree),
+      tree,
+      dual: true,
+      defaultView: prefersTree ? 'tree' : 'table',
+    };
+  }
+
+  return {
+    kind: 'json-tree',
+    source: 'json',
+    caption: caption || 'json figure',
+    tree,
+  };
+}
+
 export const interactiveAdapter: BlockAdapter = {
   name: 'interactive',
   category: 4,
-  langs: ['interactive', 'dataset', 'json-tree'],
+  langs: ['interactive', 'dataset', 'json-tree', 'csv', 'json'],
   parse(input) {
     const { props, json } = parseBlockBody(input.value);
-    const spec = { ...asRecord(json), ...input.attributes, ...props };
-    const kind =
-      input.lang === 'dataset' || input.lang === 'json-tree'
-        ? input.lang
-        : String(spec.kind ?? 'json-tree');
-    spec.kind = kind;
-    const caption = String(spec.caption ?? input.attributes.caption ?? '');
+    const spec = { ...asRecord(json), ...input.attributes, ...scalarProps(props) };
+    const parsed = parseData(input, spec, json);
     const poster = spec.poster ? String(spec.poster) : undefined;
-    if (!caption) {
-      spec.caption = `${kind} figure`;
-    }
     return {
-      props: spec,
-      caption: caption || String(spec.caption),
+      props: parsed as unknown as Record<string, unknown>,
+      caption: parsed.caption,
       poster,
     };
   },
   html(block) {
-    const kind = String(block.props.kind ?? 'json-tree');
+    const parsed = block.props as unknown as ParsedData;
     let live = '';
-    if (kind === 'dataset') {
-      const columns = columnsOf(block.props);
-      const rows = rowsOf(block.props, columns);
-      live = `${statsHtml(columns, rows)}${tableHtml(columns, rows, block.id)}`;
+    if (parsed.error) {
+      live = errorHtml(parsed.error);
     } else {
-      live = jsonTree(block.props.data ?? block.props.tree ?? {});
+      const table = parsed.frame ? dataframeSnapshotHtml(parsed.frame, parsed.source || 'dataset') : undefined;
+      const tree = parsed.tree !== undefined ? jsonViewHtml(parsed.tree, parsed.source || 'json') : undefined;
+      if (table && tree && parsed.dual) {
+        live = explorerHtml(table, tree, parsed.defaultView ?? (parsed.kind === 'json-tree' ? 'tree' : 'table'));
+      } else if (parsed.kind === 'dataset' && table) {
+        live = table;
+      } else if (tree) {
+        live = tree;
+      } else if (table) {
+        live = table;
+      } else {
+        live = errorHtml('No data to display.');
+      }
     }
-    const inner = `<div class="interactive-live">${live}</div>${fallbackPoster(block)}`;
-    return inner;
+    return `<div class="interactive-live">${live}</div>${fallbackPoster(block)}`;
   },
   caption(block) {
     return block.caption || `${String(block.props.kind ?? 'interactive')} figure.`;

@@ -1,3 +1,4 @@
+import { theme } from '../diagrams/theme';
 import type { Visual } from './types';
 import { escapeHtml } from './html';
 
@@ -39,17 +40,17 @@ export function cardVisual(
     )
     .join('');
   const title = opts.title
-    ? `<text x="${width / 2}" y="120" text-anchor="middle" fill="#111" font-size="36" font-family="Georgia, serif" font-weight="700">${escapeHtml(opts.title)}</text>`
+    ? `<text x="${width / 2}" y="120" text-anchor="middle" fill="${theme.ink}" font-size="36" font-family="${theme.font}" font-weight="700">${escapeHtml(opts.title)}</text>`
     : '';
   const kicker = opts.kicker
-    ? `<text x="${width / 2}" y="72" text-anchor="middle" fill="#AA0000" font-size="18" font-family="Georgia, serif" letter-spacing="0.12em">${escapeHtml(opts.kicker.toUpperCase())}</text>`
+    ? `<text x="${width / 2}" y="72" text-anchor="middle" fill="${theme.accent}" font-size="18" font-family="${theme.font}" letter-spacing="0.12em">${escapeHtml(opts.kicker.toUpperCase())}</text>`
     : '';
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">
-  <rect width="100%" height="100%" fill="#f7f4ee"/>
-  <rect x="48" y="48" width="${width - 96}" height="${height - 96}" fill="none" stroke="#111" stroke-width="2"/>
+  <rect width="100%" height="100%" fill="${theme.paper}"/>
+  <rect x="48" y="48" width="${width - 96}" height="${height - 96}" fill="none" stroke="${theme.ink}" stroke-width="2"/>
   ${kicker}
   ${title}
-  <text x="${width / 2}" y="${startY}" text-anchor="middle" fill="#222" font-size="32" font-family="Georgia, serif">${tspans}</text>
+  <text x="${width / 2}" y="${startY}" text-anchor="middle" fill="${theme.ink}" font-size="32" font-family="${theme.font}">${tspans}</text>
 </svg>`;
   return { kind: 'svg', content: svg, width, height };
 }

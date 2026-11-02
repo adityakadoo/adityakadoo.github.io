@@ -1,0 +1,122 @@
+body,
+#wrapper {
+    font-family: var(--font-body);
+    line-height: 1.45;
+}
+
+h1, h2, h3, h4, h5, h6,
+.site-brand,
+.note-item-title {
+    font-family: var(--font-heading);
+}
+
+code, kbd, samp, pre,
+.content :not(pre) > code,
+.content pre {
+    font-family: var(--font-mono);
+}
+
+.link,
+.content a,
+.breadcrumbs a {
+    color: var(--link);
+    text-decoration: underline;
+}
+
+.link:hover,
+.content a:hover,
+.breadcrumbs a:hover {
+    color: var(--link-hover);
+}
+
+.site-brand {
+    font-size: 1.2rem;
+    font-weight: bold;
+}
+
+article > header {
+    margin: 0 0 1em;
+}
+
+article > header h1 {
+    font-size: 2em;
+    font-weight: bold;
+}
+
+article > header time {
+    display: block;
+    margin-top: 0.3em;
+}
+
+article > header p {
+    margin-top: 0.4em;
+}
+
+.content h1 { font-size: 2em; }
+.content h2 { font-size: 1.5em; }
+.content h3 { font-size: 1.17em; }
+.content h4 { font-size: 1em; }
+.content h5 { font-size: 0.83em; }
+.content h6 { font-size: 0.75em; }
+
+.content h2.note-item-title,
+.content h3.note-item-title {
+    font-size: 1em;
+    margin: 0;
+}
+
+.content .katex,
+.content .katex-display {
+    font-family: var(--font-math);
+}
+
+.content .katex-display {
+    border: var(--math-border);
+    background: var(--math-bg);
+    padding: var(--math-padding);
+    margin: 1em 0;
+}
+
+.content :not(pre) > code {
+    font-family: var(--font-mono);
+    background: var(--code-inline-bg);
+    color: var(--code-inline-color);
+    padding: 0;
+}
+
+.content pre {
+    font-family: var(--font-mono);
+    background: var(--code-bg);
+    border: var(--code-border);
+    padding: var(--code-padding);
+    overflow-x: auto;
+}
+
+.content blockquote {
+    background: var(--quote-bg);
+    border-left: var(--quote-border);
+    font-style: var(--quote-italic);
+    padding: var(--quote-padding);
+}
+
+.content td,
+.content th {
+    border: var(--table-border);
+    padding: var(--table-cell-padding);
+}
+
+.content th {
+    background: var(--table-head-bg);
+    color: var(--table-head-color);
+    font-weight: bold;
+}
+
+.content a.note-item:hover .note-item-title,
+.content a.paginator-link:hover .paginator-title {
+    color: var(--link-hover);
+}
+
+.tableofcontent ol,
+.tableofcontent ul {
+    margin-left: 1.5em;
+}

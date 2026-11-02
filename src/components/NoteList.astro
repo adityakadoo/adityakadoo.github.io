@@ -1,0 +1,42 @@
+---
+import { formatDate } from '../lib/notes';
+
+export interface NoteListItem {
+  title: string;
+  href: string;
+  description?: string;
+  date?: Date;
+  children?: NoteListItem[];
+}
+
+interface Props {
+  items: NoteListItem[];
+  headingLevel?: 2 | 3;
+}
+
+const { items, headingLevel = 2 } = Astro.props;
+const HeadingTag = headingLevel === 3 ? 'h3' : 'h2';
+---
+
+<ul class="note-list">
+  {
+    items.map((item) => (
+      <li>
+        <a class="note-item" href={item.href}>
+          <span class="note-item-head">
+            <HeadingTag class="note-item-title">{item.title}</HeadingTag>
+            {item.date && (
+              <time class="note-item-meta" datetime={item.date.toISOString().slice(0, 10)}>
+                {formatDate(item.date)}
+              </time>
+            )}
+          </span>
+          {item.description && <p class="note-item-desc">{item.description}</p>}
+        </a>
+        {item.children && item.children.length > 0 && (
+          <Astro.self items={item.children} headingLevel={3} />
+        )}
+      </li>
+    ))
+  }
+</ul>

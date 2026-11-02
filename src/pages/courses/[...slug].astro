@@ -9,7 +9,11 @@ import { site } from '../../site';
 import { withMathLabels } from '../../lib/toc-labels';
 
 export async function getStaticPaths() {
-  const entries = await getCollection('courses', ({ id, data }) => id !== '_index' && !data.draft);
+  const entries = await getCollection('courses', ({ id, data }) => {
+    if (id === '_index') return false;
+    if (data.draft && !import.meta.env.DEV) return false;
+    return true;
+  });
   return entries.map((entry) => ({
     params: { slug: entry.id },
   }));
@@ -22,7 +26,7 @@ if (!entry) throw new Error(`Unknown course: ${slug}`);
 
 const { Content, headings } = await render(entry);
 const allEntries = await getCollection('courses');
-const { prev, next } = neighbors(allEntries, entry.id);
+const { prev, next } = neighbors(allEntries, entry.id, { drafts: import.meta.env.DEV });
 const player = loadPlayerPayload('courses', entry.id);
 ---
 
@@ -44,8 +48,26 @@ const player = loadPlayerPayload('courses', entry.id);
       <Content />
     </article>
     <nav class="paginator">
-      {prev ? <a class="link" href={`/courses/${prev.id}/`}>← prev</a> : <span />}
-      {next ? <a class="link" href={`/courses/${next.id}/`}>next →</a> : <span />}
+      {
+        prev ? (
+          <a class="paginator-link paginator-prev" href={`/courses/${prev.id}/`}>
+            <span class="paginator-label">Previous</span>
+            <span class="paginator-title">{prev.data.title}</span>
+          </a>
+        ) : (
+          <span />
+        )
+      }
+      {
+        next ? (
+          <a class="paginator-link paginator-next" href={`/courses/${next.id}/`}>
+            <span class="paginator-label">Next</span>
+            <span class="paginator-title">{next.data.title}</span>
+          </a>
+        ) : (
+          <span />
+        )
+      }
     </nav>
   </main>
   <div slot="player">

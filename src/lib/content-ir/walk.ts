@@ -5,6 +5,7 @@ import { headingHtml } from './heading-html';
 import { getIrId, stampIrIds } from './ids';
 import { getBlock } from './registry';
 import { speakTeX, speakTeXChunks, ssmlEscape } from './math-speech';
+import { compileDerivation } from './derivation/compile';
 import type { ContentBlockData, IrHeading, SpeechUnit } from './types';
 import { cardVisual } from './visuals';
 
@@ -182,6 +183,40 @@ export function walkIr(
           continue;
         }
         if (adapter) {
+          if (block.name === 'derivation') {
+            const compiled = compileDerivation(String(block.props.source ?? ''), {
+              id: block.id,
+              caption: block.caption || String(block.props.caption ?? ''),
+            });
+            if (compiled.caption) {
+              const spoken = phrase(compiled.caption, 'caption');
+              units.push({
+                nodeId: requireId(node, block.id),
+                kind: 'caption',
+                category: adapter.category,
+                ...spoken,
+                highlight: 'block',
+                clip: nextClip,
+                visual: adapter.visual(block),
+                frames: adapter.frames(block),
+              });
+            }
+            for (const row of compiled.rows) {
+              const spoken = phrase(row.changeSpeech || row.speech, 'math');
+              units.push({
+                nodeId: row.irId,
+                kind: 'math',
+                category: adapter.category,
+                ...spoken,
+                chunks: row.chunks.length ? row.chunks : undefined,
+                highlight: 'block',
+                clip: nextClip,
+                visual: cardVisual(row.changeSpeech || row.speech, { kicker: 'derivation' }),
+                frames: null,
+              });
+            }
+            continue;
+          }
           const isInteractive = adapter.category === 4;
           const text = isInteractive
             ? (adapter.fallback(block) ?? adapter.caption(block))

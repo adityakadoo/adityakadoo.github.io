@@ -1,0 +1,13 @@
+{
+  "algorithm": "epsilon-greedy",
+  "params": {
+    "epsilon": 0.1,
+    "horizon": 1000,
+    "seed": 7
+  },
+  "arms": ["a", "b", "c"],
+  "notes": {
+    "author": "demo",
+    "tags": ["bandits", "rl"]
+  }
+}

@@ -28,16 +28,6 @@ const { cues, audioUrl, videoUrl } = payload;
           <video playsinline />
         </div>
       )}
-      <div class="article-player-progress" aria-hidden="true"></div>
-      <button type="button" class="article-player-play" data-player-play aria-pressed="false" aria-label="Play">
-        <svg class="article-player-icon-play" viewBox="0 0 24 24" aria-hidden="true">
-          <polygon points="7,4 19,12 7,20" />
-        </svg>
-        <svg class="article-player-icon-pause" viewBox="0 0 24 24" aria-hidden="true">
-          <rect x="6" y="4" width="4" height="16" />
-          <rect x="14" y="4" width="4" height="16" />
-        </svg>
-      </button>
     </div>
   )
 }
@@ -46,5 +36,9 @@ const { cues, audioUrl, videoUrl } = payload;
   import { initArticlePlayer } from './article-player';
 
   const root = document.getElementById('article-player');
-  if (root) initArticlePlayer(root);
+  if (root) {
+    const start = () => initArticlePlayer(root);
+    if (document.querySelector('[data-player-play]')) start();
+    else document.addEventListener('DOMContentLoaded', start);
+  }
 </script>

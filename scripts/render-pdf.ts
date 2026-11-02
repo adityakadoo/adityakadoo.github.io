@@ -89,7 +89,7 @@ try {
     if (!source) continue;
     const dir = join(outRoot, source.collection, source.id);
     mkdirSync(dir, { recursive: true });
-    const url = `${server.url}${source.url}?theme=latex`;
+    const url = `${server.url}${source.url}?theme=latex&scheme=light`;
     console.log(`pdf ${url}`);
     await page.goto(url, { waitUntil: 'networkidle', timeout: 60_000 });
     await page.emulateMedia({ media: 'print' });

@@ -1,0 +1,166 @@
+.content-block .block-caption,
+.content-block figcaption {
+    font-size: 0.9em;
+    text-align: left;
+    font-style: italic;
+}
+
+.content-block .svg-box svg,
+.content-block.block-diagram svg,
+.content-block.block-plot svg,
+.content-block.block-stat svg,
+.content-block.block-map svg,
+.content-block.block-scene svg,
+.content-block.block-graph svg,
+.plot-box svg,
+.stat-box svg,
+.map-box svg {
+    border: var(--block-border);
+    border-radius: 0;
+    background: var(--diagram-paper);
+}
+
+.content-clip {
+    border: var(--block-border);
+    padding: 0.5em;
+}
+
+.block-callout,
+.data-load-error {
+    border: var(--block-border);
+    border-radius: 0;
+    background: none;
+    color: var(--text);
+}
+
+.callout-note,
+.callout-info {
+    border-left-color: var(--info);
+}
+
+.callout-warning {
+    border-left-color: var(--warning);
+}
+
+.callout-tip {
+    border-left-color: var(--success);
+}
+
+.callout-danger,
+.data-load-error {
+    border-left-color: var(--danger);
+}
+
+.block-callout .callout-label {
+    letter-spacing: 0;
+    text-transform: none;
+    font-weight: bold;
+}
+
+.dataframe-chrome input,
+.json-toolbar input,
+.dataframe-filter-menu input,
+.dataframe-filter-menu select,
+.dataframe-chrome button,
+.json-toolbar button,
+.data-explorer-switch button,
+.dataframe-pager button,
+.dataframe-filter-menu button {
+    border: var(--control-border);
+    border-radius: 0;
+    background: var(--bg-page);
+    font: inherit;
+}
+
+.dataframe-chrome button[aria-pressed='true'],
+.data-explorer-switch button[aria-pressed='true'] {
+    font-weight: bold;
+    background: none;
+    color: var(--primary);
+    border-color: var(--primary);
+}
+
+.dataframe-scroll,
+.json-live,
+.json-snapshot,
+.dataframe-panel {
+    border: var(--block-border);
+    border-radius: 0;
+    background: transparent;
+}
+
+.dataframe thead th,
+.dataframe-scroll thead th,
+.dataframe td,
+.dataframe th,
+.dataframe-scroll td,
+.dataframe-scroll th,
+.dataframe tbody tr:nth-child(even) td,
+.dataframe tbody tr:nth-child(even) .dataframe-index,
+.dataframe-scroll tbody tr:nth-child(even) td,
+.dataframe-scroll tbody tr:nth-child(even) .dataframe-index {
+    background: transparent;
+    font-weight: inherit;
+}
+
+.dataframe thead th,
+.dataframe-scroll thead th {
+    font-weight: bold;
+}
+
+.json-string {
+    color: var(--syntax-string);
+}
+
+.json-number {
+    color: var(--syntax-number);
+}
+
+.json-bool {
+    color: var(--syntax-keyword);
+}
+
+.block-derivation .derivation-stack {
+    border: var(--math-border);
+    border-radius: 0;
+    background: var(--math-bg);
+}
+
+pre.mermaid {
+    border: var(--block-border);
+    padding: 0.5em;
+    background: none;
+}
+
+pre.mermaid .node rect,
+pre.mermaid .node polygon,
+pre.mermaid .node circle,
+pre.mermaid .cluster rect {
+    fill: var(--diagram-paper);
+    stroke: var(--diagram-ink);
+}
+
+pre.mermaid .edgePath .path,
+pre.mermaid .flowchart-link,
+pre.mermaid line {
+    stroke: var(--diagram-ink);
+}
+
+pre.mermaid .arrowheadPath,
+pre.mermaid marker path {
+    fill: var(--diagram-ink);
+    stroke: var(--diagram-ink);
+}
+
+pre.mermaid .nodeLabel,
+pre.mermaid .edgeLabel,
+pre.mermaid .label {
+    color: var(--text);
+    font-family: var(--font-body);
+}
+
+.content .ir-word.ir-word-active,
+.content .ir-block-active {
+    background: none;
+    color: var(--highlight);
+}

@@ -6,6 +6,7 @@ import { mkdtempSync } from 'node:fs';
 import sharp from 'sharp';
 import { buildNoteIr, findNote, listNotes } from '../src/lib/content-ir/notes';
 import { buildTimeline, estimateDurationMs, toVtt } from '../src/lib/content-ir/timeline';
+import { VIDEO_DIAGRAM_STYLE } from '../src/lib/diagrams/theme';
 import { SHORT_HEIGHT, SHORT_WIDTH, VIDEO_HEIGHT, VIDEO_WIDTH, cardVisual } from '../src/lib/content-ir/visuals';
 import type { SpeechUnit, Visual } from '../src/lib/content-ir/types';
 
@@ -82,7 +83,7 @@ function padVisual(visual: Visual, width: number, height: number): string {
   }
   const innerW = visual.width ?? 800;
   const innerH = visual.height ?? 450;
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" style="${VIDEO_DIAGRAM_STYLE}">
     <rect width="100%" height="100%" fill="#f7f4ee"/>
     <svg x="${width * 0.06}" y="${height * 0.1}" width="${width * 0.88}" height="${height * 0.8}" viewBox="0 0 ${innerW} ${innerH}" preserveAspectRatio="xMidYMid meet">${visual.content}</svg>
   </svg>`;

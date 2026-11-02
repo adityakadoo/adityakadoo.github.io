@@ -10,8 +10,7 @@ const year = new Date().getFullYear();
   <div>
     <span>Powered by </span>
     <a class="link" href="https://astro.build/">Astro</a>
-    <span> · Theme inspired by </span>
-    <a class="link" href="https://github.com/queensferryme/hugo-theme-texify">TeXify</a>
+    <span> · Themes: {site.themes.map((theme) => theme.label).join(', ')}</span>
   </div>
   <div class="footnote">
     <span set:html={site.footnote} />

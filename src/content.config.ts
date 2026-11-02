@@ -19,4 +19,11 @@ const courses = defineCollection({
   schema: noteSchema,
 });
 
-export const collections = { courses };
+const programming = defineCollection({
+  loader: glob({ base: './src/content/programming', pattern: '**/*.md' }),
+  schema: noteSchema,
+});
+
+export const collections = { courses, programming };
+
+

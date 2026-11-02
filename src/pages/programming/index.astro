@@ -1,0 +1,32 @@
+---
+import { getCollection, getEntry, render } from 'astro:content';
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import SectionIndex from '../../components/SectionIndex.astro';
+import SiteHeader from '../../components/SiteHeader.astro';
+
+const section = await getEntry('programming', '_index');
+if (!section) throw new Error('Missing programming section metadata');
+
+const { Content, headings } = await render(section);
+const entries = await getCollection('programming');
+---
+
+<BaseLayout
+  title={section.data.title}
+  description={section.data.description}
+  pubDate={section.data.date}
+  showFooter={section.data.footer}
+  headings={headings}
+>
+  <main id="main">
+    <article class="content">
+      <SiteHeader
+        title={section.data.title}
+        pubDate={section.data.date}
+        description={section.data.description}
+      />
+      <SectionIndex entries={entries} basePath="/programming" />
+      <Content />
+    </article>
+  </main>
+</BaseLayout>

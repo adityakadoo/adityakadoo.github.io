@@ -1,6 +1,11 @@
+import { resolveInk, theme } from '../../diagrams/theme';
 import { escapeHtml } from '../html';
 import { asRecord, parseBlockBody } from '../parse-body';
 import type { BlockAdapter, Frame, Visual } from '../types';
+
+function paint(value: unknown, fallback: string): string {
+  return resolveInk(value == null || value === '' ? undefined : String(value), fallback);
+}
 
 interface SceneObject {
   id: string;
@@ -74,8 +79,8 @@ function objectState(
 }
 
 function renderObject(obj: SceneObject, state: Record<string, unknown>): string {
-  const fill = String(state.fill ?? obj.fill ?? '#AA0000');
-  const stroke = String(state.stroke ?? obj.stroke ?? 'none');
+  const fill = paint(state.fill ?? obj.fill, theme.accent);
+  const stroke = paint(state.stroke ?? obj.stroke, 'none');
   if (obj.type === 'circle') {
     return `<circle cx="${asNum(state.cx, 40)}" cy="${asNum(state.cy, 40)}" r="${asNum(state.r, obj.r as number ?? 10)}" fill="${escapeHtml(fill)}" stroke="${escapeHtml(stroke)}" stroke-width="2"/>`;
   }
@@ -83,10 +88,10 @@ function renderObject(obj: SceneObject, state: Record<string, unknown>): string 
     return `<rect x="${asNum(state.x, 0)}" y="${asNum(state.y, 0)}" width="${asNum(state.width, 40)}" height="${asNum(state.height, 40)}" fill="${escapeHtml(fill)}" stroke="${escapeHtml(stroke)}" stroke-width="2"/>`;
   }
   if (obj.type === 'line') {
-    return `<line x1="${asNum(state.x1, 0)}" y1="${asNum(state.y1, 0)}" x2="${asNum(state.x2, 80)}" y2="${asNum(state.y2, 80)}" stroke="${escapeHtml(String(state.stroke ?? obj.stroke ?? '#111'))}" stroke-width="${asNum(state.strokeWidth, 3)}" marker-end="url(#scene-arrow)"/>`;
+    return `<line x1="${asNum(state.x1, 0)}" y1="${asNum(state.y1, 0)}" x2="${asNum(state.x2, 80)}" y2="${asNum(state.y2, 80)}" stroke="${escapeHtml(paint(state.stroke ?? obj.stroke, theme.ink))}" stroke-width="${asNum(state.strokeWidth, 3)}" marker-end="url(#scene-arrow)"/>`;
   }
   const text = String(state.text ?? obj.text ?? '');
-  return `<text x="${asNum(state.x, 0)}" y="${asNum(state.y, 0)}" fill="${escapeHtml(fill)}" font-size="${asNum(state.fontSize, 18)}" font-family="Georgia, serif">${escapeHtml(text)}</text>`;
+  return `<text x="${asNum(state.x, 0)}" y="${asNum(state.y, 0)}" fill="${escapeHtml(paint(state.fill ?? obj.fill, theme.ink))}" font-size="${asNum(state.fontSize, 18)}" font-family="${theme.font}">${escapeHtml(text)}</text>`;
 }
 
 export function renderSceneAt(props: Record<string, unknown>, t: number): string {
@@ -100,10 +105,10 @@ export function renderSceneAt(props: Record<string, unknown>, t: number): string
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" class="scene-svg">
     <defs>
       <marker id="scene-arrow" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
-        <polygon points="0 0, 10 3.5, 0 7" fill="#111"/>
+        <polygon points="0 0, 10 3.5, 0 7" fill="${theme.ink}"/>
       </marker>
     </defs>
-    <rect width="${W}" height="${H}" fill="#f7f4ee"/>
+    <rect width="${W}" height="${H}" fill="${theme.paper}"/>
     ${body}
   </svg>`;
 }
@@ -136,24 +141,24 @@ function renderLiveScene(props: Record<string, unknown>): string {
       const state = objectState(spec, obj.id, obj, 0);
       const inner = smilFor(obj, spec);
       if (obj.type === 'circle') {
-        return `<circle cx="${asNum(state.cx, 40)}" cy="${asNum(state.cy, 40)}" r="${asNum(state.r, 10)}" fill="${escapeHtml(String(state.fill ?? '#AA0000'))}">${inner}</circle>`;
+        return `<circle cx="${asNum(state.cx, 40)}" cy="${asNum(state.cy, 40)}" r="${asNum(state.r, 10)}" fill="${escapeHtml(paint(state.fill ?? obj.fill, theme.accent))}">${inner}</circle>`;
       }
       if (obj.type === 'rect') {
-        return `<rect x="${asNum(state.x, 0)}" y="${asNum(state.y, 0)}" width="${asNum(state.width, 40)}" height="${asNum(state.height, 40)}" fill="${escapeHtml(String(state.fill ?? '#AA0000'))}">${inner}</rect>`;
+        return `<rect x="${asNum(state.x, 0)}" y="${asNum(state.y, 0)}" width="${asNum(state.width, 40)}" height="${asNum(state.height, 40)}" fill="${escapeHtml(paint(state.fill ?? obj.fill, theme.accent))}">${inner}</rect>`;
       }
       if (obj.type === 'line') {
-        return `<line x1="${asNum(state.x1, 0)}" y1="${asNum(state.y1, 0)}" x2="${asNum(state.x2, 80)}" y2="${asNum(state.y2, 80)}" stroke="#111" stroke-width="3" marker-end="url(#scene-arrow-live)">${inner}</line>`;
+        return `<line x1="${asNum(state.x1, 0)}" y1="${asNum(state.y1, 0)}" x2="${asNum(state.x2, 80)}" y2="${asNum(state.y2, 80)}" stroke="${escapeHtml(paint(state.stroke ?? obj.stroke, theme.ink))}" stroke-width="3" marker-end="url(#scene-arrow-live)">${inner}</line>`;
       }
-      return `<text x="${asNum(state.x, 0)}" y="${asNum(state.y, 0)}" fill="#111" font-size="18" font-family="Georgia, serif">${escapeHtml(String(obj.text ?? ''))}</text>`;
+      return `<text x="${asNum(state.x, 0)}" y="${asNum(state.y, 0)}" fill="${escapeHtml(paint(state.fill ?? obj.fill, theme.ink))}" font-size="18" font-family="${theme.font}">${escapeHtml(String(obj.text ?? ''))}</text>`;
     })
     .join('\n');
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" class="scene-svg scene-live" data-duration="${duration}">
     <defs>
       <marker id="scene-arrow-live" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
-        <polygon points="0 0, 10 3.5, 0 7" fill="#111"/>
+        <polygon points="0 0, 10 3.5, 0 7" fill="${theme.ink}"/>
       </marker>
     </defs>
-    <rect width="${W}" height="${H}" fill="#f7f4ee"/>
+    <rect width="${W}" height="${H}" fill="${theme.paper}"/>
     ${live}
   </svg>${first ? '' : ''}`;
 }

@@ -1,0 +1,44 @@
+---
+import { site } from '../site';
+---
+
+<div class="site-chrome-wrap">
+  <header class="site-chrome">
+    <button
+      type="button"
+      class="nav-toggle icon-button"
+      aria-expanded="false"
+      aria-controls="site-nav-panel"
+      aria-label="Open menu"
+    ></button>
+    <a class="site-brand" href="/">{site.title}</a>
+    <div class="site-chrome-actions">
+      <button
+        type="button"
+        class="icon-button article-player-play"
+        data-player-play
+        aria-pressed="false"
+        aria-label="Play"
+      ></button>
+      <button
+        type="button"
+        class="icon-button scheme-toggle"
+        id="scheme-toggle"
+        aria-label="Color scheme: system"
+      ></button>
+      <label class="chrome-control theme-switch">
+        <span class="visually-hidden">Theme</span>
+        <select id="theme" name="theme">
+          {
+            site.themes.map((theme) => (
+              <option value={theme.id} selected={theme.id === site.defaultTheme}>
+                {theme.label}
+              </option>
+            ))
+          }
+        </select>
+      </label>
+    </div>
+  </header>
+  <div class="article-player-progress" aria-hidden="true"></div>
+</div>
