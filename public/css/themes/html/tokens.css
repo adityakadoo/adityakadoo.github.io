@@ -137,7 +137,7 @@
     --quote-bg: transparent;
     --quote-border: var(--block-border);
     --quote-padding: 0 0 0 1em;
-    --quote-italic: italic;
+    --quote-italic: normal;
     --code-bg: transparent;
     --code-border-style: var(--block-border-style);
     --code-border: var(--block-border);

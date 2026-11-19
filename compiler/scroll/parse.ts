@@ -28,8 +28,17 @@
 import type { Block, Document, ListItem } from './ast';
 import { E, ScrollError } from './errors';
 import { INDENT, splitLines, type Line } from './lines';
-import { parseTerm } from './term';
-import { tokenize } from './tokens';
+import { parseTerm, reachable, type Definition, type Delta } from './term';
+import { columnOf, tokenize, type Token } from './tokens';
+
+/**
+ * The constants in scope while parsing, which is a plain map because scope here is simple:
+ * a definition is visible to everything after it in its own scope and to everything nested
+ * inside those, and to nothing else. Entering a body copies the map, so what a body defines
+ * stays in the body; and a definition is added only once its own body is parsed, so nothing
+ * is recursive.
+ */
+type Scope = Map<string, Definition>;
 
 class Parser {
   /** Index into `lines` of the next line to read. */
@@ -40,11 +49,11 @@ class Parser {
   constructor(private readonly lines: Line[]) {}
 
   parse(): Document {
-    return { blocks: this.blocks(0) };
+    return { blocks: this.blocks(0, new Map()) };
   }
 
   /** Runs at `depth`, until a line shallower than `depth` or the end of the file. */
-  private blocks(depth: number): Block[] {
+  private blocks(depth: number, scope: Scope): Block[] {
     const out: Block[] = [];
     for (;;) {
       const at = this.afterBlanks();
@@ -54,13 +63,13 @@ class Parser {
       if (line.spaces < depth) break;
       // There is more at this depth, so the blank lines in between were separators.
       this.i = at;
-      out.push(...this.run(depth));
+      out.push(...this.run(depth, scope));
     }
     return out;
   }
 
   /** One run of lines at `depth`, ending at a blank line, a dedent or the end of the file. */
-  private run(depth: number): Block[] {
+  private run(depth: number, scope: Scope): Block[] {
     const out: Block[] = [];
     let items: ListItem[] = [];
 
@@ -93,8 +102,14 @@ class Parser {
 
       if (line.spaces > depth) {
         // Indented, with nothing above it at this depth to own it: a quote of its own.
+        this.notAnOrphanedHead(depth, line);
         flush();
-        out.push({ kind: 'quote', children: this.body(depth, line), line: line.no, endLine: this.end });
+        out.push({
+          kind: 'quote',
+          children: this.body(depth, line, scope),
+          line: line.no,
+          endLine: this.end,
+        });
         continue;
       }
 
@@ -115,16 +130,19 @@ class Parser {
             below.spaces + 1,
           );
         }
-        out.push({
-          kind: 'term',
-          term: parseTerm(words.slice(1), words[0]),
-          line: line.no,
-          endLine: line.no,
-        });
+        const term = parseTerm(words.slice(1), words[0], scope);
+        out.push({ kind: 'term', term, delta: reachable(term, scope), line: line.no, endLine: line.no });
         continue;
       }
 
-      const children = indented ? this.body(depth, below) : [];
+      if (indented && words[0]?.kind === 'const' && words[1]?.kind === 'open') {
+        // `@Name(...)` with a body below it: a definition, not a mention of one.
+        flush();
+        out.push(this.defn(depth, line, words, below, scope));
+        continue;
+      }
+
+      const children = indented ? this.body(depth, below, scope) : [];
       items.push({
         words,
         children,
@@ -137,8 +155,105 @@ class Parser {
     return out;
   }
 
+  /**
+   * A definition: the head `@Name(x, y)` already tokenised, and a body starting at `below`.
+   *
+   * The body is parsed in the scope the head stands in, without the constant itself, which
+   * is what keeps a definition from being recursive. Exactly one term line in it is the
+   * right-hand side. A body with none still parses, and still reads as a description, but
+   * there is nothing for a call to unfold to, so the name never enters the scope.
+   */
+  private defn(depth: number, head: Line, words: Token[], below: Line, scope: Scope): Block {
+    const { name, params } = this.head(words);
+    const children = this.body(depth, below, scope);
+
+    const terms = children.filter((b): b is Extract<Block, { kind: 'term' }> => b.kind === 'term');
+    if (terms.length > 1) {
+      throw new ScrollError(
+        E.TOO_MANY_TERMS,
+        `"@${name}" is defined by ${terms.length} terms, so which one defines it is unclear`,
+        terms[1].line,
+        1,
+        2,
+        'Leave one term line in the body and move the others out, or into a quote inside it',
+      );
+    }
+
+    const body = terms[0]?.term;
+    const delta = body ? reachable(body, scope) : {};
+    if (body) scope.set(name, { params, body });
+    return { kind: 'defn', name, params, children, body, delta, line: head.no, endLine: this.end };
+  }
+
+  /**
+   * That the quote about to start is not a definition's body that drifted away from its head.
+   *
+   * A definition is its head and its body, with nothing between them, so a blank line makes
+   * the head an ordinary mention of the name and the body an unrelated quote. That reads
+   * almost right and means something quite different, which is worth saying out loud.
+   */
+  private notAnOrphanedHead(depth: number, quote: Line) {
+    let at = this.i - 1;
+    while (at >= 0 && this.lines[at].blank) at--;
+    const above = this.lines[at];
+    if (!above || above.spaces !== depth) return;
+    const words = tokenize(above.text, above.no, above.spaces);
+    const shaped =
+      words[0]?.kind === 'const' &&
+      words[1]?.kind === 'open' &&
+      words[1].start === words[0].end &&
+      words[words.length - 1].kind === 'close';
+    if (!shaped) return;
+    throw new ScrollError(
+      E.BAD_DEFINITION,
+      `A blank line between "@${words[0].value}" and the body below it, which leaves the definition with nothing in it`,
+      quote.no - 1,
+      1,
+      2,
+      'A definition is its head and its body together, so take the blank line out',
+    );
+  }
+
+  /** `@Name` and a bracketed list of parameter names, and nothing else on the line. */
+  private head(words: Token[]): { name: string; params: string[] } {
+    const [at, open] = words;
+    const params: string[] = [];
+    const bad = (t: Token, what: string) => {
+      throw new ScrollError(
+        E.BAD_DEFINITION,
+        `A definition head is a name and the names it takes, and ${what}`,
+        t.line,
+        columnOf(t),
+        t.end + 1,
+        `Write it as "@${at.value}(x, y)", or "@${at.value}()" if it takes nothing`,
+      );
+    };
+    if (open.start !== at.end) bad(open, 'the brackets have to touch the name');
+
+    let i = 2;
+    if (words[i]?.kind !== 'close') {
+      for (;;) {
+        const param = words[i];
+        if (!param) bad(words[words.length - 1], 'this one is never closed');
+        if (param.kind !== 'iden') bad(param, `"${param.value}" is not a name`);
+        if (params.includes(param.value)) bad(param, `it takes "${param.value}" twice`);
+        params.push(param.value);
+        i++;
+        if (words[i]?.kind === 'comma') {
+          i++;
+          continue;
+        }
+        break;
+      }
+    }
+    if (words[i]?.kind !== 'close') bad(words[i] ?? words[words.length - 1], 'this one is never closed');
+    const rest = words[i + 1];
+    if (rest) bad(rest, 'nothing else belongs on the line');
+    return { name: at.value, params };
+  }
+
   /** The body one level below `depth`, starting at `first`. */
-  private body(depth: number, first: Line): Block[] {
+  private body(depth: number, first: Line, scope: Scope): Block[] {
     // Before asking how deep it is, check that it is a depth at all: three spaces is an odd
     // indent, which is a better thing to be told than that it jumped one and a half levels.
     this.checkIndent(first);
@@ -152,7 +267,8 @@ class Parser {
         `Indent by ${INDENT} spaces at a time`,
       );
     }
-    return this.blocks(depth + INDENT);
+    // A copy: what a body defines is the body's, and does not escape it.
+    return this.blocks(depth + INDENT, new Map(scope));
   }
 
   private take(line: Line) {

@@ -5,37 +5,6 @@
     transition: flex-basis 180ms ease, min-height 180ms ease, height 180ms ease, padding 180ms ease, border-width 180ms ease, opacity 180ms ease;
 }
 
-html.chrome-hidden {
-    --chrome-stack: var(--progress-height, 4px);
-}
-
-html.chrome-hidden .site-chrome {
-    flex-basis: 0;
-    height: 0;
-    min-height: 0;
-    padding-top: 0;
-    padding-bottom: 0;
-    border-bottom-width: 0;
-    opacity: 0;
-    pointer-events: none;
-}
-
-html.chrome-hidden .site-nav-shell {
-    top: var(--chrome-stack);
-}
-
-html.chrome-hidden .site-nav,
-html.chrome-hidden .site-nav-backdrop {
-    top: var(--chrome-stack);
-}
-
-@media (min-width: 1285px) {
-    html.chrome-hidden .site-nav-shell {
-        height: calc(100vh - var(--chrome-stack));
-        max-height: calc(100vh - var(--chrome-stack));
-    }
-}
-
 .site-nav {
     font-size: 0.95rem;
 }

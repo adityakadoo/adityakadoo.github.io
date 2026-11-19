@@ -809,6 +809,28 @@ html:has(#article-player) .article-player-play {
    one before it; the first line carries a phantom `=` to match. The player keeps only the
    most recent lines, so however long a reduction runs the block stays about this tall and
    there is always page around it to scroll with. */
+/* A definition is one thing, so its head and its body sit together with no gap between
+   them. The body is a quote, which is how the rest of the language writes a body. */
+.content .definition {
+    margin: 1em 0;
+}
+
+.content .definition-head {
+    margin: 0 0 0.25em 0;
+}
+
+.content .definition-body {
+    margin: 0;
+}
+
+.content .definition-body > :first-child {
+    margin-top: 0;
+}
+
+.content .definition-body > :last-child {
+    margin-bottom: 0;
+}
+
 .content .derivation {
     margin: 1em 0;
     border: var(--math-border);

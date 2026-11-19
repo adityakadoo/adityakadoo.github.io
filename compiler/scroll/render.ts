@@ -8,7 +8,7 @@
  * Text is always escaped, because no character in a line is markup. Only the four sigils
  * produce anything:
  *
- *   @name  <code>    :name  <em>    #name  <u>    \name  the name as mathematics
+ *   @name  <strong>    :name  <em>    #name  <u>    \name  the name as mathematics
  *
  * Spacing is copied from the source, using the whitespace each token recorded in front of
  * itself, so a line reads back exactly as it was written.
@@ -23,7 +23,7 @@
 import GithubSlugger from 'github-slugger';
 import type { Heading } from '../types';
 import type { Block, Document, ListItem } from './ast';
-import { renderName, renderStep } from './tex';
+import { renderHead, renderName, renderStep } from './tex';
 import type { Token } from './tokens';
 
 const ESC: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -37,8 +37,8 @@ export interface Rendered {
 /** One word. Everything that is not a sigil is text, and text is only ever escaped. */
 function word(t: Token): string {
   switch (t.kind) {
-    case 'code':
-      return `<code>${escapeHtml(t.value)}</code>`;
+    case 'const':
+      return `<strong>${escapeHtml(t.value)}</strong>`;
     case 'emph':
       return `<em>${escapeHtml(t.value)}</em>`;
     case 'underline':
@@ -79,15 +79,25 @@ export function renderHtml(doc: Document): Rendered {
       case 'list':
         return `<ul>\n${b.items.map((it) => item(it, depth)).join('\n')}\n</ul>`;
       case 'term': {
-        // `data-term` is the whole input the browser needs: it reduces from here on.
+        // `data-term` and `data-delta` are the whole input the browser needs: term, and the
+        // constants that term can reach. It reduces from here on.
         const term = escapeHtml(JSON.stringify(b.term));
+        const delta = escapeHtml(JSON.stringify(b.delta));
         return (
-          `<div class="derivation" data-term="${term}" tabindex="0" role="math"` +
+          `<div class="derivation" data-term="${term}" data-delta="${delta}" tabindex="0" role="math"` +
           ` aria-label="Lambda term; scroll over it, or press the down arrow, to reduce it">\n` +
           `<div class="derivation-step">${renderStep(b.term, true)}</div>\n` +
           `</div>`
         );
       }
+      case 'defn':
+        // Head and body are one block, because the body is the definition, not a remark on it.
+        return (
+          `<div class="definition">\n` +
+          `<p class="definition-head">${renderHead(b.name, b.params)}</p>\n` +
+          `<blockquote class="definition-body">\n${blocks(b.children, depth)}\n</blockquote>\n` +
+          `</div>`
+        );
       case 'heading': {
         const text = plain(b.words);
         const slug = slugger.slug(text);

@@ -21,7 +21,7 @@
  * The reducer and KaTeX are loaded on the first hover, so a page with no term on it, and a
  * reader who never touches one, pay nothing.
  */
-import type { Term } from '../../compiler/scroll/term';
+import type { Delta, Term } from '../../compiler/scroll/term';
 
 /** Pixels of wheel per reduction step. */
 const WHEEL_STEP = 90;
@@ -29,7 +29,7 @@ const MAX_NODES = 50_000;
 const MAX_KEPT = 16;
 
 interface Engine {
-  reduceOnce: (t: Term) => Term | undefined;
+  reduceOnce: (t: Term, delta: Delta) => Term | undefined;
   size: (t: Term) => number;
   renderStep: (t: Term, first: boolean) => string;
 }
@@ -46,6 +46,8 @@ function loadEngine(): Promise<Engine> {
 class Derivation {
   /** The derivation, oldest kept line first. Index 0 is the original term unless trimmed. */
   private terms: Term[];
+  /** The constants this term can reach, so a call unfolds here exactly as it would at build. */
+  private readonly delta: Delta;
   /** Lines dropped off the top. Only used to put the `⋮` marker there once. */
   private trimmed = 0;
   /** Set once the last term has no redex left, or is too big to keep going. */
@@ -65,6 +67,7 @@ class Derivation {
 
   constructor(private readonly el: HTMLElement) {
     this.terms = [JSON.parse(el.dataset.term!) as Term];
+    this.delta = JSON.parse(el.dataset.delta || '{}') as Delta;
 
     const wake = () =>
       void loadEngine().then((e) => {
@@ -84,7 +87,7 @@ class Derivation {
   /** Reduce the last term once and hold the result, so the next notch only has to show it. */
   private lookahead() {
     if (this.known || !this.engine) return;
-    const next = this.engine.reduceOnce(this.terms[this.terms.length - 1]);
+    const next = this.engine.reduceOnce(this.terms[this.terms.length - 1], this.delta);
     this.ahead = next;
     this.known = true;
     if (!next) this.done = true;

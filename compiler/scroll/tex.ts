@@ -13,7 +13,7 @@
  * invents when it has to rename a binder reads as the `x` it came from.
  */
 import katex from 'katex';
-import type { Term } from './term';
+import { con, v, type Term } from './term';
 
 const KNOWN = new Map<string, boolean>();
 
@@ -32,13 +32,32 @@ function isCommand(name: string): boolean {
   return known;
 }
 
-export function texOfName(name: string): string {
+/**
+ * A name as TeX, by the three rules of the spec.
+ *
+ * `bold` adds weight without changing the shape, so a constant is set exactly as the same
+ * name would be as a variable, only bold — which is the weight `@name` already carries in
+ * prose. It applies to the subscript too, because the subscript is part of the name.
+ */
+export function texOfName(name: string, bold = false): string {
   const cut = name.indexOf('_');
   const base = cut < 0 ? name : name.slice(0, cut);
   const sub = cut < 0 ? '' : name.slice(cut + 1);
   const head =
-    base.length === 0 ? '\\_' : base.length === 1 ? base : isCommand(base) ? `\\${base}` : `\\text{${base}}`;
-  return sub === '' ? head : `${head}_{${texOfName(sub)}}`;
+    base.length === 0
+      ? '\\_'
+      : base.length === 1
+        ? bold
+          ? `\\boldsymbol{${base}}`
+          : base
+        : isCommand(base)
+          ? bold
+            ? `\\boldsymbol{\\${base}}`
+            : `\\${base}`
+          : bold
+            ? `\\textbf{${base}}`
+            : `\\text{${base}}`;
+  return sub === '' ? head : `${head}_{${texOfName(sub, bold)}}`;
 }
 
 /**
@@ -55,6 +74,11 @@ export function texOfTerm(t: Term, prec = 0): string {
     case 'lam': {
       const s = `\\lambda ${texOfName(t.param)}.${texOfTerm(t.body, 0)}`;
       return prec > 0 ? `(${s})` : s;
+    }
+    case 'const': {
+      // A call carries its own brackets, so it is already an atom and never needs more.
+      const args = t.args.map((a) => texOfTerm(a, 0)).join(',\\,');
+      return `${texOfName(t.name, true)}(${args})`;
     }
     case 'app': {
       const s = `${texOfTerm(t.fn, 1)}\\,${texOfTerm(t.arg, 2)}`;
@@ -83,5 +107,13 @@ export const renderStep = (t: Term, first: boolean) =>
   katex.renderToString(texOfStep(t, first), { displayMode: false, output: 'html', throwOnError: false });
 
 /** Inline maths for a `\name` in prose. */
+/** The head of a definition: the constant and the names it takes. */
+export const renderHead = (name: string, params: string[]) =>
+  katex.renderToString(texOfTerm(con(name, params.map(v))), {
+    displayMode: false,
+    output: 'html',
+    throwOnError: false,
+  });
+
 export const renderName = (name: string) =>
   katex.renderToString(texOfName(name), { displayMode: false, output: 'html', throwOnError: false });

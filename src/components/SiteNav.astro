@@ -87,7 +87,6 @@ const { ancestors, peers, peerLabel } = nearbyNav(path, sections, site.title);
 
   function setNavOpen(open: boolean) {
     document.documentElement.classList.toggle('nav-open', open);
-    if (open) document.documentElement.classList.remove('chrome-hidden');
     toggle?.setAttribute('aria-expanded', String(open));
     toggle?.setAttribute('aria-label', open ? 'Close menu' : 'Open menu');
     if (backdrop) backdrop.hidden = !open;

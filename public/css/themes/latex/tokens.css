@@ -139,7 +139,7 @@
     --quote-bg: transparent;
     --quote-border: 2px solid var(--text);
     --quote-padding: 0.2rem 0 0.2rem 1.1rem;
-    --quote-italic: italic;
+    --quote-italic: normal;
     --code-bg: var(--bg-code);
     --code-border-style: solid;
     --code-border: 1.5px solid var(--text);

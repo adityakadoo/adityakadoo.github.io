@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import type { Block } from '../scroll/ast';
 import { E } from '../scroll/errors';
 import { parseScroll } from '../scroll/parse';
-import { freeVars, parseTerm, reduceOnce, size, subst, v, type Term } from '../scroll/term';
+import { con, freeVars, parseTerm, reduceOnce, size, subst, v, type Term } from '../scroll/term';
 import { texOfName, texOfTerm } from '../scroll/tex';
 import { tokenize } from '../scroll/tokens';
 
@@ -23,6 +23,8 @@ function show(t: Term, prec = 0): string {
       const s = `${show(t.fn, 1)} ${show(t.arg, 2)}`;
       return prec > 1 ? `(${s})` : s;
     }
+    case 'const':
+      return `@${t.name}(${t.args.map((a) => show(a)).join(', ')})`;
   }
 }
 
@@ -66,10 +68,12 @@ test('brackets around one term are only brackets', () => {
   assert.equal(parsed('(\\x x) y'), '(\\x.x) y');
 });
 
-test('a term is names, brackets, application and binders, and nothing else', () => {
-  fails('@code', E.NOT_A_TERM);
+test('a term is names, brackets, application, binders and calls, and nothing else', () => {
   fails('x + y', E.NOT_A_TERM);
   fails(':emph', E.NOT_A_TERM);
+  fails('#under', E.NOT_A_TERM);
+  // A comma only separates arguments, so outside a call there is nothing for it to separate.
+  fails('x, y', E.NOT_A_TERM);
 });
 
 test('a bracket with no term in it, and a binder with no body, are both empty', () => {
@@ -208,4 +212,160 @@ test('a term line still needs a term on it', () => {
 
 test('an escaped equals is prose, which is how a line can start with one', () => {
   assert.deepEqual(kinds('\\= x\n'), ['line']);
+});
+
+// ---- definitions ------------------------------------------------------------------------
+
+/** Every term block in a document, in the order they appear, whatever they are nested in. */
+function termBlocks(bs: Block[]): Extract<Block, { kind: 'term' }>[] {
+  return bs.flatMap((b) => {
+    if (b.kind === 'term') return [b];
+    if (b.kind === 'heading' || b.kind === 'quote' || b.kind === 'defn') return termBlocks(b.children);
+    if (b.kind === 'list') return b.items.flatMap((it) => termBlocks(it.children));
+    return [];
+  });
+}
+
+/** The derivation of the last term line in `src`, reduced against what that line can see. */
+function derive(src: string, limit = 12): string[] {
+  const block = termBlocks(blocks(src)).at(-1)!;
+  const out = [show(block.term)];
+  let t = block.term;
+  for (let i = 0; i < limit; i++) {
+    const next = reduceOnce(t, block.delta);
+    if (!next) break;
+    t = next;
+    out.push(show(t));
+  }
+  return out;
+}
+
+const broken = (src: string, code: string) =>
+  assert.throws(() => parseScroll(src), (e: { code?: string }) => e.code === code, src);
+
+const IDENTITY = '@Id(x)\n  = x\n';
+
+test('a name with brackets and a body below it is a definition', () => {
+  const [b] = blocks(IDENTITY);
+  assert.equal(b.kind, 'defn');
+  assert.ok(b.kind === 'defn' && b.body);
+  assert.equal(b.kind === 'defn' && show(b.body!), 'x');
+  assert.deepEqual(b.kind === 'defn' && b.params, ['x']);
+});
+
+test('a definition takes only names, and nothing else belongs on its head', () => {
+  broken('@Bad(\\x x)\n  = x\n', E.BAD_DEFINITION);
+  broken('@Bad(x, x)\n  = x\n', E.BAD_DEFINITION);
+  broken('@Bad(x) and more\n  = x\n', E.BAD_DEFINITION);
+  broken('@Bad (x)\n  = x\n', E.BAD_DEFINITION);
+});
+
+test('a definition and its body are one thing, so a blank line between them is not one', () => {
+  broken('@Id(x)\n\n  = x\n', E.BAD_DEFINITION);
+});
+
+test('prose can sit beside the term that defines the constant', () => {
+  const src = '@Id(x)\n  The one that gives back what it was given.\n\n  = x\n';
+  const [b] = blocks(src);
+  assert.equal(b.kind === 'defn' && b.children.length, 2);
+  assert.equal(b.kind === 'defn' && show(b.body!), 'x');
+});
+
+test('which of two terms defines the constant is unclear, so two is not allowed', () => {
+  broken('@Id(x)\n  = x\n  = \\y y\n', E.TOO_MANY_TERMS);
+});
+
+test('a call unfolds to the right-hand side with the arguments put in', () => {
+  assert.deepEqual(derive(`${IDENTITY}\n= @Id(y)\n`), ['@Id(y)', 'y']);
+});
+
+test('a constant takes its arguments all at once, not one after another', () => {
+  // Done in turn, the second substitution would reach into what the first put there and
+  // give `x x`. Together, the two names swap.
+  const src = '@Swap(a, b)\n  = b a\n\n= @Swap(y, x)\n';
+  assert.deepEqual(derive(src), ['@Swap(y, x)', 'x y']);
+});
+
+test('unfolding renames a binder that would catch one of the arguments', () => {
+  const src = '@K(a)\n  = \\x a\n\n= @K(x)\n';
+  assert.deepEqual(derive(src), ['@K(x)', '\\x_1.x']);
+});
+
+test('a constant takes no arguments as readily as it takes some', () => {
+  const src = '@True()\n  = \\a \\b a\n\n= @True() p q\n';
+  assert.deepEqual(derive(src, 3), ['@True() p q', '(\\a.\\b.a) p q', '(\\b.p) q', 'p']);
+});
+
+test('a call is a redex like any other, so the leftmost and outermost goes first', () => {
+  // The constant unfolds before anything in its own argument is touched.
+  const src = '@Fst(a, b)\n  = a\n\n= @Fst(z, (\\x x) w)\n';
+  assert.deepEqual(derive(src), ['@Fst(z, (\\x.x) w)', 'z']);
+});
+
+test('what a call cannot unfold to, it reduces inside of instead', () => {
+  // A term line can never reach this, because a name it cannot unfold is an error there.
+  // The browser is handed Δ as data, though, so a call with nothing to unfold to has to
+  // behave like a free variable rather than stop the derivation.
+  const t = con('Snd', [term('(\\x x) w')]);
+  assert.equal(show(reduceOnce(t, {})!), '@Snd(w)');
+  assert.equal(reduceOnce(con('Snd', [v('w')]), {}), undefined);
+});
+
+// ---- the delta context ------------------------------------------------------------------
+
+test('a definition is visible to what follows it, and to what is nested in that', () => {
+  assert.deepEqual(derive(`${IDENTITY}\nSection\n  = @Id(y)\n`), ['@Id(y)', 'y']);
+});
+
+test('a definition is not visible before itself, which is what rules recursion out', () => {
+  broken('= @Id(y)\n\n@Id(x)\n  = x\n', E.UNKNOWN_CONSTANT);
+  broken('@Loop(x)\n  = @Loop(x)\n', E.UNKNOWN_CONSTANT);
+});
+
+test('what a body defines stays in the body', () => {
+  broken('Section\n  @Id(x)\n    = x\n\n= @Id(y)\n', E.UNKNOWN_CONSTANT);
+});
+
+test('a body with no term in it describes a constant that nothing defines', () => {
+  const src = '@Id(x)\n  Only prose in here.\n';
+  const [b] = blocks(src);
+  assert.equal(b.kind === 'defn' && b.body, undefined);
+  broken(`${src}\n= @Id(y)\n`, E.UNKNOWN_CONSTANT);
+});
+
+test('a call has to be given as many arguments as the definition took names', () => {
+  broken(`${IDENTITY}\n= @Id(y, z)\n`, E.BAD_ARITY);
+  broken(`${IDENTITY}\n= @Id()\n`, E.BAD_ARITY);
+});
+
+test('a name in a term is a call, so it needs the brackets that make it one', () => {
+  broken(`${IDENTITY}\n= @Id y\n`, E.CALL_NEEDS_ARGS);
+});
+
+test('prose can mention a constant that nothing defines, because prose only mentions it', () => {
+  assert.deepEqual(kinds('Nothing defines @Nowhere here, and that is fine.\n'), ['line']);
+  assert.deepEqual(kinds('@Nowhere(x) is only a mention without a body.\n'), ['line']);
+});
+
+test('a term block carries the definitions it reaches, and only those', () => {
+  const src = '@A(x)\n  = x\n\n@B(x)\n  = @A(x)\n\n@C(x)\n  = x\n\n= @B(y)\n';
+  const [block] = termBlocks(blocks(src)).slice(-1);
+  assert.deepEqual(Object.keys(block.delta).sort(), ['A', 'B']);
+});
+
+test('a call is self-delimiting, so it is set without brackets around it', () => {
+  const src = '@Fst(a, b)\n  = a\n\n= @Fst(\\x x, y) z\n';
+  const block = termBlocks(blocks(src)).at(-1)!;
+  assert.equal(texOfTerm(block.term), '\\textbf{Fst}(\\lambda x.x,\\,y)\\,z');
+});
+
+test('a constant is set by the same rule as any other name, in bold', () => {
+  // Bold is the weight `@name` already has in prose; the shape is the variable's shape.
+  assert.equal(texOfTerm(con('F', [v('x')])), '\\boldsymbol{F}(x)');
+  assert.equal(texOfTerm(con('Succ_0', [])), '\\textbf{Succ}_{\\boldsymbol{0}}()');
+  assert.equal(texOfName('Succ_0'), '\\text{Succ}_{0}');
+});
+
+test('a constant named after a command is that symbol, in bold', () => {
+  assert.equal(texOfName('alpha', true), '\\boldsymbol{\\alpha}');
 });

@@ -58,29 +58,11 @@ function setScrollProgress(): void {
   document.documentElement.style.setProperty('--progress', `${(ratio * 100).toFixed(3)}%`);
 }
 
+/** The chrome stays put. Only the reading-progress bar follows the scroll. */
 function initChromeScroll(): void {
-  const root = document.documentElement;
-  let lastY = window.scrollY;
-
-  function syncChrome() {
-    const y = Math.max(0, window.scrollY);
-    if (root.classList.contains('nav-open') || root.dataset.theme !== 'latex' || y < 24) {
-      root.classList.remove('chrome-hidden');
-    } else if (y > lastY + 8) {
-      root.classList.add('chrome-hidden');
-    } else if (y < lastY - 8) {
-      root.classList.remove('chrome-hidden');
-    }
-    lastY = y;
-  }
-
-  window.addEventListener('scroll', () => {
-    setScrollProgress();
-    syncChrome();
-  }, { passive: true });
+  window.addEventListener('scroll', setScrollProgress, { passive: true });
   window.addEventListener('resize', setScrollProgress);
   setScrollProgress();
-  syncChrome();
 }
 
 export function initAppearance(): void {
@@ -97,7 +79,6 @@ export function initAppearance(): void {
 
   document.getElementById('theme')?.addEventListener('change', (event) => {
     applyTheme((event.target as HTMLSelectElement).value, true);
-    if (root.dataset.theme !== 'latex') root.classList.remove('chrome-hidden');
   });
   document.getElementById('scheme-toggle')?.addEventListener('click', () => {
     const current = root.dataset.scheme === 'dark' ? 'dark' : 'light';

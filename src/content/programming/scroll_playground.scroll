@@ -18,25 +18,29 @@ A blank line ends a run of lines, which is why this paragraph is not a fourth it
 Sigils
   Four characters carry meaning inside a line, and each of them needs a name touching it.
 
-  \@name sets the name as code: @name
+  \@name names a constant: @name
   \:name sets it in italics: :name
   \#name underlines it: #name
   \\name is a binder in a term, and in prose it is the name set as mathematics: \n
+
+  A constant is the same thing wherever it is written. In a term it is called, so it carries the brackets of its arguments; in prose it is only the name of one. Either way it is set bold, in a definition head and in a call as much as in a sentence. Nothing in the language sets a word in the monospace face.
 
   A sigil with no name touching it is plain text, so a sentence can end in a colon like this one does: and a lone @ or # is just itself.
 
   A backslash before any character that cannot start a name writes that character literally. So \@, \:, \#, \( and \\ are ordinary text, which is how the four lines above were typed.
 
-  Three more characters are structural rather than naming, because a term needs them: \( and \) bracket part of a term, and a \= at the start of a line says the rest of it is one. In prose they are printed as themselves, so (brackets) and a = need no escape.
+  Four more characters are structural rather than naming, because a term needs them: \( and \) bracket part of a term, a comma separates the arguments of a call, and a \= at the start of a line says the rest of the line is a term. In prose they are printed as themselves, so (brackets), a comma and a = need no escape.
 
   Nothing else is a sigil. There is no emphasis character, no code fence and no link syntax, because structure otherwise never comes from the contents of a line.
 
   How a name is set
     One rule covers every name, in a term and in prose alike, and what it does depends only on what the name looks like.
 
-    one character is an italic variable, so \l_1 is \l_1
-    a LaTeX command is the symbol it stands for, so \lambda_1 is \lambda_1
-    anything else is upright text, so \lamb_1 is \lamb_1
+    one character is an italic variable, so \\l_1 is \l_1
+    a LaTeX command is the symbol it stands for, so \\lambda_1 is \lambda_1
+    anything else is upright text, so \\lamb_1 is \lamb_1
+
+    A constant takes the same three rules and is then set bold, subscript and all, so it keeps the shape its name earns and only gains weight.
 
     Everything after the first underscore is a subscript, set by the same three rules. That is not only for looks: when reduction has to rename a binder it counts up from the name it came from, so an \x that had to move out of the way becomes \x_1.
 
@@ -112,6 +116,51 @@ Terms
     Others neither terminate nor stay still. Church three cubed is three to the twenty-seventh, so the term below grows without bound, and the block gives up once a single term is too large to typeset rather than taking the page down with it.
 
     = (\f \x f (f (f x))) (\f \x f (f (f x))) (\f \x f (f (f x)))
+
+Definitions
+  A name with brackets after it, owning a body, defines a constant.
+
+  @Twice(f)
+    Does :f twice over, whatever :f turns out to be.
+
+    = \x f (f x)
+
+  The head takes names and nothing else, and the body holds the prose describing the constant along with exactly one term line. That term line is what the constant stands for.
+
+  A constant is called in a term by writing \@ and its name with its arguments in brackets, and the arguments may be any terms.
+
+  = @Twice(\y y) z
+
+  A call is a redex like any other. Scrolling unfolds it in the same leftmost-outermost order beta reduction uses, so a constant is replaced by its term, with the arguments put in for the names all at once, before anything inside those arguments is touched.
+
+  A call is self-delimiting, which is why it never needs brackets around it even when it is applied to something.
+
+  What is in scope
+    A definition is visible to everything after it in the scope it was written in, and to everything nested inside that. It is not visible before itself, which is what rules recursion out, and what a body defines stays in that body.
+
+    Calling a name that nothing in scope defines is an error, and so is giving a call the wrong number of arguments. Both are errors only in a term line; prose may mention @Anything at all, because prose only ever mentions it.
+
+    A definition whose body holds no term line describes a constant that nothing defines. It reads perfectly well, but there is nothing for a call to unfold to, so the name never enters scope and calling it is the same error as calling a name that was never written.
+
+  Church numerals
+    @Zero()
+      Applies the step no times at all.
+
+      = \f \x x
+
+    @Succ(n)
+      One more application of \f than \n has.
+
+      = \f \x f (n f x)
+
+    @Plus(m, n)
+      Carries on applying the step from where \m left off.
+
+      = \f \x m f (n f x)
+
+    One and one, which the scroll runs out to two.
+
+    = @Plus(@Succ(@Zero()), @Succ(@Zero()))
 
 Mathematics in prose
   Let \alpha be the learning rate and \n the number of steps, so that after \n updates the error is on the order of \epsilon.

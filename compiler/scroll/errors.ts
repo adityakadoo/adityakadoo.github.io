@@ -1,10 +1,11 @@
 /**
  * A located problem, as reported to the user.
  *
- * Problems come from two places. Indentation can be wrong anywhere, and a term line can be
- * malformed; nothing else can be, because every character of prose is either a sigil with a
- * name touching it or plain text. All of them are thrown rather than collected, and the
- * first one stops the parse, the way Python's IndentationError does.
+ * Problems come from three places: indentation, a term that will not parse, and a term that
+ * parses but calls a constant nothing defines. Nothing else can be wrong, because every
+ * character of prose is either a sigil with a name touching it or plain text. All of them
+ * are thrown rather than collected, and the first one stops the parse, the way Python's
+ * IndentationError does.
  */
 export interface Problem {
   code: string;
@@ -57,6 +58,16 @@ export const E = {
   UNCLOSED_GROUP: 'S026',
   /** A `)` in a term with nothing open to close. */
   UNEXPECTED_CLOSE: 'S027',
-  /** A word a term cannot contain, such as `@code` or an operator. */
+  /** A word a term cannot contain, such as an operator or a stray comma. */
   NOT_A_TERM: 'S028',
+  /** `@Name` in a term without the brackets that make it a call. */
+  CALL_NEEDS_ARGS: 'S029',
+  /** A term calling a constant that nothing in scope defines. */
+  UNKNOWN_CONSTANT: 'S030',
+  /** A call whose argument count is not the constant's parameter count. */
+  BAD_ARITY: 'S031',
+  /** A definition head that is not `@Name` and a bracketed list of parameter names. */
+  BAD_DEFINITION: 'S032',
+  /** A definition body holding more than one term line, so which one defines it is unclear. */
+  TOO_MANY_TERMS: 'S033',
 } as const;

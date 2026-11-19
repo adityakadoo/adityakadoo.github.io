@@ -8,8 +8,8 @@ const toks = (line: string) => tokenize(line, 1).map((t) => `${t.kind}:${t.value
 // ---- sigils -----------------------------------------------------------------------------
 
 test('each sigil needs an identifier directly after it', () => {
-  assert.deepEqual(toks('@code :emph #under \\n'), [
-    'code:code',
+  assert.deepEqual(toks('@Con :emph #under \\n'), [
+    'const:Con',
     'emph:emph',
     'underline:under',
     'lambda:n',
@@ -24,7 +24,7 @@ test('a sigil with no identifier after it is plain text', () => {
 
 test('a sigil only takes the identifier it touches', () => {
   assert.deepEqual(toks('@ Sum'), ['text:@', 'iden:Sum']);
-  assert.deepEqual(toks('@Sum more'), ['code:Sum', 'iden:more']);
+  assert.deepEqual(toks('@Sum more'), ['const:Sum', 'iden:more']);
 });
 
 test('a colon at the end of a line is punctuation, so prose needs no escape for it', () => {
@@ -68,9 +68,20 @@ test('a term needs brackets and an equals, so those three are tokens of their ow
   assert.deepEqual(toks('(a)=b'), ['open:(', 'iden:a', 'close:)', 'eq:=', 'iden:b']);
 });
 
-test('braces, commas and semicolons stay ordinary text', () => {
+test('braces and semicolons stay ordinary text', () => {
   // A run of characters that are none of them a sigil or an identifier is one text token.
-  assert.deepEqual(toks('{a},;b'), ['text:{', 'iden:a', 'text:},;', 'iden:b']);
+  assert.deepEqual(toks('{a};-b'), ['text:{', 'iden:a', 'text:};-', 'iden:b']);
+});
+
+test('a comma is structural, because a call separates its arguments with one', () => {
+  assert.deepEqual(toks('@F(x, y)'), [
+    'const:F',
+    'open:(',
+    'iden:x',
+    'comma:,',
+    'iden:y',
+    'close:)',
+  ]);
 });
 
 test('identifiers are letters, digits and underscore, as specified', () => {

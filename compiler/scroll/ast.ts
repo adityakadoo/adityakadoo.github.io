@@ -12,13 +12,14 @@
  * A heading and a list item are the same production, `line` plus an indented body; they are
  * told apart by how many of them stand together. That is the one rule worth remembering.
  *
- * The fifth is `term`, a line opening with `=`. It is not prose and takes no part in any of
- * that: it stands alone, owns no body, and ends whatever run it lands in.
+ * The last two are not prose and take no part in any of that. A `term` is a line opening
+ * with `=`; it stands alone, owns no body, and ends whatever run it lands in. A `defn` is
+ * `@Name(params)` owning a body, which is what puts a constant in scope.
  *
  * Every node keeps the tokens it was written with, so the renderer can reproduce a line
  * exactly, spacing included.
  */
-import type { Term } from './term';
+import type { Delta, Term } from './term';
 import type { Token } from './tokens';
 
 /** Where a node sits in the file, for diagnostics and for source mapping. */
@@ -64,9 +65,29 @@ export interface ListItem extends Span {
 export interface TermBlock extends Span {
   kind: 'term';
   term: Term;
+  /** The constants the term can reach, so the page can go on reducing it. */
+  delta: Delta;
 }
 
-export type Block = LineBlock | HeadingBlock | QuoteBlock | ListBlock | TermBlock;
+/**
+ * `@Name(x, y)` owning a body: a descriptive definition.
+ *
+ * The body is an ordinary section, so it holds the prose describing the constant. Exactly
+ * one term line in it is the right-hand side; a body with none describes a constant that
+ * nothing defines, which never reaches Δ and so cannot be called.
+ */
+export interface DefnBlock extends Span {
+  kind: 'defn';
+  name: string;
+  params: string[];
+  children: Block[];
+  /** The right-hand side, when the body held a term line. */
+  body?: Term;
+  /** What the right-hand side can reach, which is what a call to this constant inherits. */
+  delta: Delta;
+}
+
+export type Block = LineBlock | HeadingBlock | QuoteBlock | ListBlock | TermBlock | DefnBlock;
 
 export interface Document {
   blocks: Block[];
