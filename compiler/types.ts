@@ -9,7 +9,7 @@
  */
 
 /** Bump when the shape of `CompiledNote` changes incompatibly (invalidates caches). */
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 7;
 
 /** A half-open range in the source text. Lines and columns are 1-based. */
 export interface Span {

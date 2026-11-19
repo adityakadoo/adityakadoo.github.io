@@ -5,19 +5,25 @@
  * applies unchanged: the page title is the `<h1>`, a top-level heading is an `<h2>` wrapped
  * in a `<section>`, and the rest is `<p>`, `<ul>`/`<li>` and `<blockquote>`.
  *
- * Text is always escaped, because no character in a line is markup. Only the five sigils
+ * Text is always escaped, because no character in a line is markup. Only the four sigils
  * produce anything:
  *
- *   @name  <code>        :name  <em>         #name  <u>
- *   $name  the LaTeX symbol of that name     \name  the name as inline mathematics
+ *   @name  <code>    :name  <em>    #name  <u>    \name  the name as mathematics
  *
  * Spacing is copied from the source, using the whitespace each token recorded in front of
  * itself, so a line reads back exactly as it was written.
+ *
+ * ## Derivations
+ *
+ * A term line renders as a block of display maths holding the term, and the reduction that
+ * follows runs in the browser rather than here. So the block carries its term as JSON and
+ * the page reduces it a step at a time; what is rendered here is the first line, which is
+ * what a reader without JavaScript sees and keeps.
  */
 import GithubSlugger from 'github-slugger';
-import katex from 'katex';
 import type { Heading } from '../types';
 import type { Block, Document, ListItem } from './ast';
+import { renderName, renderStep } from './tex';
 import type { Token } from './tokens';
 
 const ESC: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -28,24 +34,6 @@ export interface Rendered {
   headings: Heading[];
 }
 
-const inline = { displayMode: false, output: 'html' as const };
-
-/**
- * `$alpha` is the symbol α, so the name is tried as a command first. A name KaTeX has no
- * command for, such as `$foo`, falls back to being typeset as the bare name rather than
- * reported: a note is written before it is correct, and a stray word is not worth an error.
- */
-function symbol(name: string): string {
-  try {
-    return katex.renderToString(`\\${name}`, { ...inline, throwOnError: true });
-  } catch {
-    return katex.renderToString(name, { ...inline, throwOnError: false });
-  }
-}
-
-/** `\n` is the name itself as mathematics: an italic n, the way LaTeX sets a bare letter. */
-const variable = (name: string) => katex.renderToString(name, { ...inline, throwOnError: false });
-
 /** One word. Everything that is not a sigil is text, and text is only ever escaped. */
 function word(t: Token): string {
   switch (t.kind) {
@@ -55,10 +43,8 @@ function word(t: Token): string {
       return `<em>${escapeHtml(t.value)}</em>`;
     case 'underline':
       return `<u>${escapeHtml(t.value)}</u>`;
-    case 'mathsym':
-      return symbol(t.value);
-    case 'mathtxt':
-      return variable(t.value);
+    case 'lambda':
+      return renderName(t.value);
     default:
       return escapeHtml(t.value);
   }
@@ -92,6 +78,16 @@ export function renderHtml(doc: Document): Rendered {
         return `<blockquote>\n${blocks(b.children, depth)}\n</blockquote>`;
       case 'list':
         return `<ul>\n${b.items.map((it) => item(it, depth)).join('\n')}\n</ul>`;
+      case 'term': {
+        // `data-term` is the whole input the browser needs: it reduces from here on.
+        const term = escapeHtml(JSON.stringify(b.term));
+        return (
+          `<div class="derivation" data-term="${term}" tabindex="0" role="math"` +
+          ` aria-label="Lambda term; scroll over it, or press the down arrow, to reduce it">\n` +
+          `<div class="derivation-step">${renderStep(b.term, true)}</div>\n` +
+          `</div>`
+        );
+      }
       case 'heading': {
         const text = plain(b.words);
         const slug = slugger.slug(text);

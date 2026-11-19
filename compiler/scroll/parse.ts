@@ -17,6 +17,9 @@
  * So a heading is a list of one, and the way to write one is to leave a blank line around
  * it. An indented line with no line above it to own it is a quote instead.
  *
+ * A line opening with `=` is none of that. It is a term rather than prose, so it joins no
+ * run, owns no body, and ends whichever run it lands in.
+ *
  * The shape is the usual recursive descent on indentation: `blocks(depth)` reads runs until
  * it meets a line shallower than `depth` and returns, leaving that line for its caller. The
  * blank lines before such a line are deliberately left unconsumed, so that the run they end
@@ -25,6 +28,7 @@
 import type { Block, Document, ListItem } from './ast';
 import { E, ScrollError } from './errors';
 import { INDENT, splitLines, type Line } from './lines';
+import { parseTerm } from './term';
 import { tokenize } from './tokens';
 
 class Parser {
@@ -94,12 +98,35 @@ class Parser {
         continue;
       }
 
+      const words = tokenize(line.text, line.no, line.spaces);
       this.take(line);
       const below = this.lines[this.i];
-      const children =
-        below && !below.blank && below.spaces > depth ? this.body(depth, below) : [];
+      const indented = below && !below.blank && below.spaces > depth;
+
+      if (words[0]?.kind === 'eq') {
+        // A term is not prose: it joins no run, and it ends with its line.
+        flush();
+        if (indented) {
+          throw new ScrollError(
+            E.UNEXPECTED_INDENT,
+            'Unexpected indent: a term ends with its line, so it cannot own a body',
+            below.no,
+            1,
+            below.spaces + 1,
+          );
+        }
+        out.push({
+          kind: 'term',
+          term: parseTerm(words.slice(1), words[0]),
+          line: line.no,
+          endLine: line.no,
+        });
+        continue;
+      }
+
+      const children = indented ? this.body(depth, below) : [];
       items.push({
-        words: tokenize(line.text, line.no, line.spaces),
+        words,
         children,
         line: line.no,
         endLine: children.length > 0 ? this.end : line.no,

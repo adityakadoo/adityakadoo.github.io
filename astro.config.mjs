@@ -11,4 +11,8 @@ export default defineConfig({
   trailingSlash: 'always',
   devToolbar: { enabled: false },
   integrations: [recompileOnCompilerChange()],
+  // The derivation player imports katex lazily, on the first hover over a term. In dev that
+  // would be the first time Vite sees it, so it would re-optimise and reload the page under
+  // the reader. Prebundling it at startup keeps the first hover quiet.
+  vite: { optimizeDeps: { include: ['katex'] } },
 });

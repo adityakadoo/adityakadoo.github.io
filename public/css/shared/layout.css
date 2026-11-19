@@ -799,6 +799,54 @@ html:has(#article-player) .article-player-play {
     overflow: visible;
 }
 
+/* A derivation: a term, and the beta reduction of it that the reader scrolls through.
+
+   One box, the same one a block of display maths gets, with a line per step inside it. Each
+   line is rendered as INLINE maths for exactly that reason: `displayMode` would wrap every
+   step in its own `.katex-display`, which the themes box individually.
+
+   The lines are left-aligned in a column so the `=` of each step sits under the `=` of the
+   one before it; the first line carries a phantom `=` to match. The player keeps only the
+   most recent lines, so however long a reduction runs the block stays about this tall and
+   there is always page around it to scroll with. */
+.content .derivation {
+    margin: 1em 0;
+    border: var(--math-border);
+    border-radius: var(--page-radius, 0);
+    background: var(--math-bg);
+    padding: var(--math-padding);
+    max-width: 100%;
+    overflow-x: auto;
+}
+
+.content .derivation:focus-visible {
+    outline: 2px solid var(--link, var(--text));
+    outline-offset: 2px;
+}
+
+.content .derivation-step {
+    line-height: 1.9;
+    white-space: nowrap;
+}
+
+.content .derivation-elided {
+    color: var(--text-muted);
+    line-height: 1.2;
+    user-select: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .content .derivation-step {
+        animation: derivation-step-in 180ms ease-out;
+    }
+}
+
+@keyframes derivation-step-in {
+    from {
+        opacity: 0;
+    }
+}
+
 .astro-code {
     background-color: var(--code-bg, var(--bg-code)) !important;
     color: var(--text);

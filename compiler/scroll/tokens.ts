@@ -6,24 +6,33 @@
  *   @name   code        set in the monospace face, the way backticks do in markdown
  *   :name   emph        set in italics
  *   #name   underline   underlined
- *   $name   math-sym    the LaTeX symbol of that name: `$alpha` is α
- *   \name   math-txt    the name itself, set as inline mathematics: `\n` is an italic n
+ *   \name   lambda      a binder in a term; in prose, the name set as mathematics
  *
  * A sigil is only a sigil when an identifier follows it immediately, so `# hash` and a lone
  * `@` are plain text and a sentence can end in a colon. `\` followed by anything that cannot
- * start an identifier escapes it, so `\@`, `\:`, `\#`, `\$` and `\\` are those characters
- * literally. That is unambiguous because `\` followed by a letter or digit is always
- * math-txt, and it reads the way LaTeX already does.
+ * start an identifier escapes it, so `\@`, `\:`, `\#`, `\(` and `\\` are those characters
+ * literally. That is unambiguous because `\` followed by a letter or digit is always a
+ * lambda, and it reads the way LaTeX already does.
  *
- * There are no structural characters. Brackets, commas, semicolons and braces are ordinary
- * text, because structure comes from indentation and from blank lines, never from a line's
- * contents.
+ * Three characters are structural, because a term needs them: `(`, `)` and the `=` that
+ * opens a term line. They are tokens everywhere, but only a term gives them a meaning; in
+ * prose they are printed as themselves. Everything else — commas, semicolons, braces — is
+ * ordinary text, because structure otherwise comes from indentation and blank lines.
  *
  * Every token carries its line, its offsets into that line and the whitespace in front of
  * it, which is what lets the renderer reproduce a line exactly as it was written.
  */
 
-export type TokenKind = 'code' | 'emph' | 'underline' | 'mathsym' | 'mathtxt' | 'iden' | 'text';
+export type TokenKind =
+  | 'code'
+  | 'emph'
+  | 'underline'
+  | 'lambda'
+  | 'iden'
+  | 'text'
+  | 'open'
+  | 'close'
+  | 'eq';
 
 export interface Token {
   kind: TokenKind;
@@ -47,9 +56,10 @@ const SIGIL: Record<string, TokenKind> = {
   '@': 'code',
   ':': 'emph',
   '#': 'underline',
-  $: 'mathsym',
-  '\\': 'mathtxt',
+  '\\': 'lambda',
 };
+
+const STRUCTURAL: Record<string, TokenKind> = { '(': 'open', ')': 'close', '=': 'eq' };
 
 /** 1-based column of a token, for diagnostics. */
 export const columnOf = (t: Token) => t.start + 1;
@@ -75,6 +85,13 @@ export function tokenize(text: string, line: number, from = 0): Token[] {
 
   while (p < text.length) {
     if (/\s/.test(text[p])) {
+      p++;
+      continue;
+    }
+
+    const structural = STRUCTURAL[text[p]];
+    if (structural) {
+      push(structural, p, p + 1);
       p++;
       continue;
     }
@@ -108,7 +125,15 @@ export function tokenize(text: string, line: number, from = 0): Token[] {
     }
 
     const start = p;
-    while (p < text.length && !/\s/.test(text[p]) && !SIGIL[text[p]] && !IDENT.test(text[p])) p++;
+    while (
+      p < text.length &&
+      !/\s/.test(text[p]) &&
+      !SIGIL[text[p]] &&
+      !STRUCTURAL[text[p]] &&
+      !IDENT.test(text[p])
+    ) {
+      p++;
+    }
     push('text', start, p);
   }
 

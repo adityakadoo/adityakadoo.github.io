@@ -8,12 +8,11 @@ const toks = (line: string) => tokenize(line, 1).map((t) => `${t.kind}:${t.value
 // ---- sigils -----------------------------------------------------------------------------
 
 test('each sigil needs an identifier directly after it', () => {
-  assert.deepEqual(toks('@code :emph #under $alpha \\n'), [
+  assert.deepEqual(toks('@code :emph #under \\n'), [
     'code:code',
     'emph:emph',
     'underline:under',
-    'mathsym:alpha',
-    'mathtxt:n',
+    'lambda:n',
   ]);
 });
 
@@ -39,7 +38,7 @@ test('a backslash escapes any character that cannot start an identifier', () => 
     ['\\@', '@'],
     ['\\:', ':'],
     ['\\#', '#'],
-    ['\\$', '$'],
+    ['\\(', '('],
     ['\\\\', '\\'],
     ['\\{', '{'],
   ]) {
@@ -47,8 +46,8 @@ test('a backslash escapes any character that cannot start an identifier', () => 
   }
 });
 
-test('a backslash before an identifier is maths, not an escape', () => {
-  assert.deepEqual(toks('\\alpha'), ['mathtxt:alpha']);
+test('a backslash before an identifier is a lambda, not an escape', () => {
+  assert.deepEqual(toks('\\alpha'), ['lambda:alpha']);
   assert.deepEqual(toks('\\\\alpha'), ['text:\\', 'iden:alpha']);
 });
 
@@ -65,9 +64,13 @@ test('nothing but the five sigils carries meaning, so markdown is literal text',
   assert.deepEqual(toks('1. x'), ['iden:1', 'text:.', 'iden:x']);
 });
 
-test('brackets, braces, commas and semicolons are ordinary text', () => {
+test('a term needs brackets and an equals, so those three are tokens of their own', () => {
+  assert.deepEqual(toks('(a)=b'), ['open:(', 'iden:a', 'close:)', 'eq:=', 'iden:b']);
+});
+
+test('braces, commas and semicolons stay ordinary text', () => {
   // A run of characters that are none of them a sigil or an identifier is one text token.
-  assert.deepEqual(toks('(a,b);{c}'), ['text:(', 'iden:a', 'text:,', 'iden:b', 'text:);{', 'iden:c', 'text:}']);
+  assert.deepEqual(toks('{a},;b'), ['text:{', 'iden:a', 'text:},;', 'iden:b']);
 });
 
 test('identifiers are letters, digits and underscore, as specified', () => {

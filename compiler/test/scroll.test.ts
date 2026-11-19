@@ -175,17 +175,15 @@ test('each sigil has its own rendering', () => {
   assert.equal(html('@c :e #u\n'), '<p><code>c</code> <em>e</em> <u>u</u></p>');
 });
 
-test('the two maths sigils differ: a symbol by name, or the name itself as maths', () => {
-  const sym = html('$alpha\n');
-  const txt = html('\\alpha\n');
-  assert.match(sym.replace(/<[^>]*>/g, ''), /α/);
-  assert.match(txt.replace(/<[^>]*>/g, ''), /alpha/);
-  assert.match(sym, /class="katex"/);
-  assert.match(txt, /class="katex"/);
+test('a backslash name in prose is set as maths, by what the name looks like', () => {
+  const text = (src: string) => html(src).replace(/<[^>]*>/g, '');
+  assert.match(text('\\alpha\n'), /α/);
+  assert.match(text('\\n\n'), /n/);
+  assert.match(html('\\alpha\n'), /class="katex"/);
 });
 
-test('a symbol KaTeX has no command for falls back to the bare name, silently', () => {
-  assert.match(html('$notacommand\n').replace(/<[^>]*>/g, ''), /notacommand/);
+test('a name KaTeX has no command for is set as text, silently', () => {
+  assert.match(html('\\notacommand\n').replace(/<[^>]*>/g, ''), /notacommand/);
 });
 
 test('text is escaped, never interpreted, so markdown and HTML are both literal', () => {
@@ -197,7 +195,7 @@ test('spacing inside a line is reproduced as written', () => {
 });
 
 test('an escaped sigil renders as the character, so a note can talk about its own syntax', () => {
-  assert.equal(html('\\@name and \\$x\n'), '<p>@name and $x</p>');
+  assert.equal(html('\\@name and \\\\x\n'), '<p>@name and \\x</p>');
 });
 
 // ---- a whole document -------------------------------------------------------------------

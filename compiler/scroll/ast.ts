@@ -1,7 +1,8 @@
 /**
  * The syntax tree.
  *
- * Four block kinds, and which one a run of lines becomes is decided entirely by its shape:
+ * Five block kinds. Four of them are prose, and which one a run of lines becomes is decided
+ * entirely by its shape:
  *
  *   line      one line on its own                        -> a paragraph
  *   heading   one line owning an indented body           -> a section
@@ -11,9 +12,13 @@
  * A heading and a list item are the same production, `line` plus an indented body; they are
  * told apart by how many of them stand together. That is the one rule worth remembering.
  *
+ * The fifth is `term`, a line opening with `=`. It is not prose and takes no part in any of
+ * that: it stands alone, owns no body, and ends whatever run it lands in.
+ *
  * Every node keeps the tokens it was written with, so the renderer can reproduce a line
  * exactly, spacing included.
  */
+import type { Term } from './term';
 import type { Token } from './tokens';
 
 /** Where a node sits in the file, for diagnostics and for source mapping. */
@@ -55,7 +60,13 @@ export interface ListItem extends Span {
   children: Block[];
 }
 
-export type Block = LineBlock | HeadingBlock | QuoteBlock | ListBlock;
+/** A line opening with `=`: a lambda term, and the start of a derivation. */
+export interface TermBlock extends Span {
+  kind: 'term';
+  term: Term;
+}
+
+export type Block = LineBlock | HeadingBlock | QuoteBlock | ListBlock | TermBlock;
 
 export interface Document {
   blocks: Block[];

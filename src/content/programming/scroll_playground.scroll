@@ -16,19 +16,31 @@ and a third makes three
 A blank line ends a run of lines, which is why this paragraph is not a fourth item of the list above it.
 
 Sigils
-  Five characters carry meaning inside a line, and each of them needs a name touching it.
+  Four characters carry meaning inside a line, and each of them needs a name touching it.
 
   \@name sets the name as code: @name
   \:name sets it in italics: :name
   \#name underlines it: #name
-  \$name is the LaTeX symbol of that name: $alpha, $Sigma, $rightarrow
-  \\name is the name itself, set as mathematics: \n, \x_1
+  \\name is a binder in a term, and in prose it is the name set as mathematics: \n
 
   A sigil with no name touching it is plain text, so a sentence can end in a colon like this one does: and a lone @ or # is just itself.
 
-  A backslash before any character that cannot start a name writes that character literally. So \@, \:, \#, \$ and \\ are ordinary text, which is how the five lines above were typed.
+  A backslash before any character that cannot start a name writes that character literally. So \@, \:, \#, \( and \\ are ordinary text, which is how the four lines above were typed.
 
-  Nothing else is a sigil. There is no emphasis character, no code fence and no link syntax, because structure never comes from the contents of a line.
+  Three more characters are structural rather than naming, because a term needs them: \( and \) bracket part of a term, and a \= at the start of a line says the rest of it is one. In prose they are printed as themselves, so (brackets) and a = need no escape.
+
+  Nothing else is a sigil. There is no emphasis character, no code fence and no link syntax, because structure otherwise never comes from the contents of a line.
+
+  How a name is set
+    One rule covers every name, in a term and in prose alike, and what it does depends only on what the name looks like.
+
+    one character is an italic variable, so \l_1 is \l_1
+    a LaTeX command is the symbol it stands for, so \lambda_1 is \lambda_1
+    anything else is upright text, so \lamb_1 is \lamb_1
+
+    Everything after the first underscore is a subscript, set by the same three rules. That is not only for looks: when reduction has to rename a binder it counts up from the name it came from, so an \x that had to move out of the way becomes \x_1.
+
+    A single character is never looked up as a command. \P is a command in LaTeX, but a variable called \P is far more likely than a pilcrow.
 
 Structure comes from indentation
   A body is whatever is indented two spaces below a line, starting on the very next line.
@@ -67,11 +79,41 @@ Structure comes from indentation
 
     A body may still span one, as long as more of that body comes after it. That is what lets a section hold several paragraphs.
 
-    Indentation is two spaces per level. A tab, an odd number of spaces, or a jump of more than one level at once is the only kind of error this language has.
+    Indentation is two spaces per level. A tab, an odd number of spaces, or a jump of more than one level at once is an error, and so is a term that does not parse. Nothing else can be one, because every other character is either a sigil with a name touching it or plain text.
+
+Terms
+  A line opening with \= is a term of the untyped lambda calculus rather than prose.
+
+  = (\x x) y
+
+  A term is names, brackets, application and binders, and nothing else. A space between two names is application, which associates to the left, so three names in a row apply the first to the second and the result to the third. A binder's body is the rest of its context, running as far right as it can, so bracketing is the only way to stop it.
+
+  = (\x \y x y) (\z z)
+
+  A term is not prose. It joins no run, so it never becomes a list item, and it ends with its line, so nothing indented under it can be its body.
+
+  Beta reduction
+    A term renders as the block of mathematics above, and scrolling with the pointer over that block reduces it one step at a time. Each step appears on a new line beginning with an \=, the way a derivation is written by hand. Scrolling back up takes the last step off again, and once the term is in normal form the block lets the scroll through and the page carries on as usual.
+
+    = (\f \x f (f x)) (\g \y g (g y)) h z
+
+    Reduction is leftmost-outermost, which is the order that reaches a normal form whenever the term has one. It reduces under a binder too, so what it stops at really is a normal form and not merely a value.
+
+    = \x (\y y) x
+
+    Substitution renames a binder that would otherwise capture a free name. The \y below is free when it goes in, so the binder it lands under steps aside and becomes \y_1.
+
+    = (\x \y x) y
+
+    Not every term has a normal form. This one reduces to itself, so it can be scrolled forever and nothing about it changes.
+
+    = (\x x x) (\x x x)
+
+    Others neither terminate nor stay still. Church three cubed is three to the twenty-seventh, so the term below grows without bound, and the block gives up once a single term is too large to typeset rather than taking the page down with it.
+
+    = (\f \x f (f (f x))) (\f \x f (f (f x))) (\f \x f (f (f x)))
 
 Mathematics in prose
-  Let $alpha be the learning rate and \n the number of steps, so that after \n updates the error is on the order of $epsilon.
+  Let \alpha be the learning rate and \n the number of steps, so that after \n updates the error is on the order of \epsilon.
 
-  The two sigils differ in what they look the name up as. \$theta is the symbol $theta, while \\theta is the name itself set as mathematics: \theta.
-
-  A name LaTeX has no command for, such as $notasymbol, is set as itself rather than reported. A note is written before it is correct, and a stray word is not worth an error.
+  That is the same \\ sigil a binder uses. In prose there is no term around it, so it is simply the name, set by the three rules under #Sigils above.
