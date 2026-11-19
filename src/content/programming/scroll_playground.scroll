@@ -1,0 +1,77 @@
+---
+title: "Scroll playground"
+date: 2026-11-02T12:00:00+05:30
+draft: true
+toc: true
+tags: [compiler]
+description: "Test page for the new indentation-based note language"
+---
+
+A paragraph is one line standing on its own. Almost nothing in it is markup: **stars**, `ticks`, (brackets), {braces}, 1. and - and > are all ordinary characters that mean only themselves.
+
+Two lines standing together
+make a list of two items
+and a third makes three
+
+A blank line ends a run of lines, which is why this paragraph is not a fourth item of the list above it.
+
+Sigils
+  Five characters carry meaning inside a line, and each of them needs a name touching it.
+
+  \@name sets the name as code: @name
+  \:name sets it in italics: :name
+  \#name underlines it: #name
+  \$name is the LaTeX symbol of that name: $alpha, $Sigma, $rightarrow
+  \\name is the name itself, set as mathematics: \n, \x_1
+
+  A sigil with no name touching it is plain text, so a sentence can end in a colon like this one does: and a lone @ or # is just itself.
+
+  A backslash before any character that cannot start a name writes that character literally. So \@, \:, \#, \$ and \\ are ordinary text, which is how the five lines above were typed.
+
+  Nothing else is a sigil. There is no emphasis character, no code fence and no link syntax, because structure never comes from the contents of a line.
+
+Structure comes from indentation
+  A body is whatever is indented two spaces below a line, starting on the very next line.
+
+  What a run of lines becomes depends only on how many lines are in it, and a run is the lines standing together at one indentation with no blank line between them.
+
+  Headings
+    One line owning a body is a heading, and the body is its section. The page title is the only h1, so the outermost heading on this page is an h2 and each level of nesting goes one deeper. This section's own line is an h3.
+
+    A heading is therefore a list of one, and leaving a blank line above and below is what makes one.
+
+  Lists
+    Two or more lines standing together are a list, one item each.
+
+    an item
+    another item, which is the second of three
+    an item owning a body of its own
+      The body is nested inside the item, and holds blocks like anywhere else.
+
+      so it can hold a list
+      of its own
+
+    An item's body is the same thing a heading's body is. The two are told apart by how many lines stand with the owner, and nothing else.
+
+  Quotes
+    An indented line with no line above it to own it is a quote.
+
+      This is a quote. The blank line above it ended the run, so there was no line left for it to be the body of.
+
+      It holds blocks like anywhere else, so it can hold a list, a heading or another quote.
+
+    Writing a paragraph directly above an indented block makes a heading instead, so a quote needs a blank line above it.
+
+  Blank lines
+    A blank line ends the run it follows.
+
+    A body may still span one, as long as more of that body comes after it. That is what lets a section hold several paragraphs.
+
+    Indentation is two spaces per level. A tab, an odd number of spaces, or a jump of more than one level at once is the only kind of error this language has.
+
+Mathematics in prose
+  Let $alpha be the learning rate and \n the number of steps, so that after \n updates the error is on the order of $epsilon.
+
+  The two sigils differ in what they look the name up as. \$theta is the symbol $theta, while \\theta is the name itself set as mathematics: \theta.
+
+  A name LaTeX has no command for, such as $notasymbol, is set as itself rather than reported. A note is written before it is correct, and a stray word is not worth an error.

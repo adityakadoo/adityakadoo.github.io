@@ -721,9 +721,26 @@ html:has(#article-player) .article-player-play {
     overflow: visible;
 }
 
+/* Lists: the browser's 40px default padding is dropped, so one nesting level costs
+   about one bullet width. A nested list starts under the text of its parent item. */
 .content ol,
 .content ul {
-    margin-left: 1.5rem;
+    margin-left: 0.25rem;
+    padding-left: 0;
+}
+
+.content ol {
+    padding-left: 1.4em;
+}
+
+.content li > ol,
+.content li > ul {
+    margin-left: 0;
+    margin-top: 0.3rem;
+}
+
+.content li + li {
+    margin-top: 0.25rem;
 }
 
 .content ul:not(.note-list):not(.nav-peers) {
@@ -732,7 +749,7 @@ html:has(#article-player) .article-player-play {
 
 .content ul:not(.note-list):not(.nav-peers) > li {
     position: relative;
-    padding-left: 1.1em;
+    padding-left: 1.2em;
 }
 
 .content ul:not(.note-list):not(.nav-peers) > li::before {
@@ -742,6 +759,11 @@ html:has(#article-player) .article-player-play {
     position: absolute;
     left: 0;
     color: var(--text);
+}
+
+/* Nested bullets are hollow in the glyph-based (html) theme. */
+.content ul:not(.note-list):not(.nav-peers) ul:not(.note-list) > li::before {
+    content: var(--icon-bullet-nested, var(--icon-bullet));
 }
 
 .tableofcontent ul > li::before,

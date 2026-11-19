@@ -213,13 +213,22 @@ html.nav-open .nav-toggle::before {
     background: currentColor;
 }
 
+/* Circular bullets: filled at the top level, hollow when nested. */
 .content ul:not(.note-list):not(.nav-peers) > li::before {
     content: '';
     font-family: inherit;
-    width: 0.38rem;
-    height: 1.5px;
+    box-sizing: border-box;
+    width: 0.4rem;
+    height: 0.4rem;
+    border: 1.5px solid currentColor;
+    border-radius: 50%;
     background: currentColor;
-    top: 0.75em;
+    top: 0.62em;
+}
+
+.content ul:not(.note-list):not(.nav-peers) ul:not(.note-list) > li::before {
+    content: '';
+    background: transparent;
 }
 
 html {

@@ -1,47 +1,14 @@
 // @ts-check
-// Markdown remark/rehype pipeline for course notes.
 import { defineConfig } from 'astro/config';
-import remarkDirective from 'remark-directive';
-import remarkGfm from 'remark-gfm';
-import remarkMath from 'remark-math';
-import rehypeKatex from 'rehype-katex';
-import { rehypeDataframes } from './src/plugins/rehype-dataframes.ts';
-import { rehypeIrIds } from './src/plugins/rehype-ir-ids.ts';
-import { rehypeNestDisplayMath } from './src/plugins/rehype-nest-display-math.ts';
-import { rehypeSections } from './src/plugins/rehype-sections.ts';
-import { remarkAttachTightBlocks } from './src/plugins/remark-attach-tight-blocks.ts';
-import { remarkContentBlocks } from './src/plugins/remark-content-blocks.ts';
-import { remarkDeflistSafe } from './src/plugins/remark-deflist-safe.ts';
-import { remarkIrIds } from './src/plugins/remark-ir-ids.ts';
-import { remarkRepairMathFences } from './src/plugins/remark-repair-math-fences.ts';
-import { remarkUnderline } from './src/plugins/remark-underline.ts';
-import { scrollsSyntaxTheme } from './src/lib/syntax-theme.ts';
+import { recompileOnCompilerChange } from './integrations/recompile-on-compiler-change.mjs';
 
+// Notes are compiled by ./compiler (via src/loaders/scrolls.ts), not by Astro's markdown pipeline.
+// Keep this file free of imports from ./compiler (except compiler/paths.mjs via the integration):
+// Astro restarts the dev server whenever a file imported by the config changes, which would
+// break hot reload while editing the compiler.
 export default defineConfig({
   site: 'https://adityakadoo.github.io',
   trailingSlash: 'always',
   devToolbar: { enabled: false },
-  markdown: {
-    remarkPlugins: [
-      remarkGfm,
-      remarkMath,
-      remarkRepairMathFences,
-      remarkDeflistSafe,
-      remarkAttachTightBlocks,
-      remarkDirective,
-      remarkUnderline,
-      remarkContentBlocks,
-      remarkIrIds,
-    ],
-    rehypePlugins: [
-      rehypeSections,
-      [rehypeKatex, { throwOnError: false, strict: false }],
-      rehypeNestDisplayMath,
-      rehypeIrIds,
-      rehypeDataframes,
-    ],
-    shikiConfig: {
-      theme: scrollsSyntaxTheme,
-    },
-  },
+  integrations: [recompileOnCompilerChange()],
 });

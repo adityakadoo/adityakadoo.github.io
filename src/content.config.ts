@@ -1,5 +1,5 @@
 import { defineCollection, z } from 'astro:content';
-import { glob } from 'astro/loaders';
+import { scrollsLoader } from './loaders/scrolls';
 
 const noteSchema = z.object({
   title: z.string(),
@@ -12,18 +12,20 @@ const noteSchema = z.object({
   footer: z.boolean().default(true),
   emoji: z.string().optional(),
   clip: z.boolean().default(false),
+  // Which compiler builds this note: 'scroll' (new language) or 'legacy' (Markdown).
+  // Omitted: decided by file extension (.scroll -> scroll, .md -> legacy).
+  compiler: z.string().optional(),
 });
 
+// Each collection is a folder under src/content, compiled by ../compiler via the loader.
 const courses = defineCollection({
-  loader: glob({ base: './src/content/courses', pattern: '**/*.md' }),
+  loader: scrollsLoader({ contentRoot: 'src/content' }),
   schema: noteSchema,
 });
 
 const programming = defineCollection({
-  loader: glob({ base: './src/content/programming', pattern: '**/*.md' }),
+  loader: scrollsLoader({ contentRoot: 'src/content' }),
   schema: noteSchema,
 });
 
 export const collections = { courses, programming };
-
-
