@@ -8,18 +8,14 @@ const toks = (line: string) => tokenize(line, 1).map((t) => `${t.kind}:${t.value
 // ---- sigils -----------------------------------------------------------------------------
 
 test('each sigil needs an identifier directly after it', () => {
-  assert.deepEqual(toks('@Con :emph #under \\n'), [
-    'const:Con',
-    'emph:emph',
-    'underline:under',
-    'lambda:n',
-  ]);
+  assert.deepEqual(toks('@Con #under \\n'), ['const:Con', 'underline:under', 'lambda:n']);
 });
 
 test('a sigil with no identifier after it is plain text', () => {
   assert.deepEqual(toks('# hash'), ['text:#', 'iden:hash']);
   assert.deepEqual(toks('@ at'), ['text:@', 'iden:at']);
-  assert.deepEqual(toks('cost: 4'), ['iden:cost', 'text::', 'iden:4']);
+  // The colon opens a type, so it is structural rather than a sigil; prose prints it.
+  assert.deepEqual(toks('cost: 4'), ['iden:cost', 'colon::', 'iden:4']);
 });
 
 test('a sigil only takes the identifier it touches', () => {
@@ -28,7 +24,18 @@ test('a sigil only takes the identifier it touches', () => {
 });
 
 test('a colon at the end of a line is punctuation, so prose needs no escape for it', () => {
-  assert.deepEqual(toks('as follows:'), ['iden:as', 'iden:follows', 'text::']);
+  assert.deepEqual(toks('as follows:'), ['iden:as', 'iden:follows', 'colon::']);
+});
+
+test('an arrow is one token, and a lone dash is still text', () => {
+  assert.deepEqual(toks('a->b'), ['iden:a', 'arrow:->', 'iden:b']);
+  assert.deepEqual(toks('a-->b'), ['iden:a', 'text:-', 'arrow:->', 'iden:b']);
+  assert.deepEqual(toks('a - b'), ['iden:a', 'text:-', 'iden:b']);
+});
+
+test('a star is structural, so a type can be one, and prose prints it as itself', () => {
+  assert.deepEqual(toks('@Nat : *'), ['const:Nat', 'colon::', 'star:*']);
+  assert.deepEqual(toks('**bold**'), ['star:*', 'star:*', 'iden:bold', 'star:*', 'star:*']);
 });
 
 // ---- escapes ----------------------------------------------------------------------------
@@ -57,8 +64,9 @@ test('a trailing backslash has nothing to escape, so it is text', () => {
 
 // ---- text -------------------------------------------------------------------------------
 
-test('nothing but the five sigils carries meaning, so markdown is literal text', () => {
-  assert.deepEqual(toks('**b**'), ['text:**', 'iden:b', 'text:**']);
+test('no markdown carries meaning, so every bit of it is literal text', () => {
+  // A star is a token because a type can be one, but it still prints as itself.
+  assert.deepEqual(toks('**b**'), ['star:*', 'star:*', 'iden:b', 'star:*', 'star:*']);
   assert.deepEqual(toks('- a'), ['text:-', 'iden:a']);
   assert.deepEqual(toks('> q'), ['text:>', 'iden:q']);
   assert.deepEqual(toks('1. x'), ['iden:1', 'text:.', 'iden:x']);

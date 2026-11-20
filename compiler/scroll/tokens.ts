@@ -1,10 +1,9 @@
 /**
  * The lexer: one line of text in, a flat list of tokens out.
  *
- * Four sigils carry meaning inside a line, and nothing else does:
+ * Three sigils carry meaning inside a line, and nothing else does:
  *
  *   @name   const       a constant; in a term it is called, in prose it is set bold
- *   :name   emph        set in italics
  *   #name   underline   underlined
  *   \name   lambda      a binder in a term; in prose, the name set as mathematics
  *
@@ -14,11 +13,14 @@
  * literally. That is unambiguous because `\` followed by a letter or digit is always a
  * lambda, and it reads the way LaTeX already does.
  *
- * Four characters are structural, because a term needs them: `(`, `)` and `,` for a call's
- * arguments, and the `=` that opens a term line. They are tokens everywhere, but only a term
- * gives them a meaning; in prose they are printed as themselves. Everything else — braces,
- * semicolons, dashes — is ordinary text, because structure otherwise comes from indentation
- * and blank lines.
+ * Six things are structural, because a term and its types need them: `(`, `)` and `,` for a
+ * call's arguments, `=` for the term in a term line, and `:`, `->` and `*` for the types.
+ * They are tokens everywhere, but only a term or a definition gives them a meaning; in prose
+ * they are printed as themselves, so a sentence can still end in a colon and `**stars**` is
+ * still asterisks. Everything else — braces, semicolons, a lone dash — is ordinary text,
+ * because structure otherwise comes from indentation and blank lines.
+ *
+ * `:` used to mark emphasis. It opens a type now, and there is no emphasis sigil.
  *
  * Every token carries its line, its offsets into that line and the whitespace in front of
  * it, which is what lets the renderer reproduce a line exactly as it was written.
@@ -26,7 +28,6 @@
 
 export type TokenKind =
   | 'const'
-  | 'emph'
   | 'underline'
   | 'lambda'
   | 'iden'
@@ -34,7 +35,10 @@ export type TokenKind =
   | 'open'
   | 'close'
   | 'comma'
-  | 'eq';
+  | 'eq'
+  | 'colon'
+  | 'arrow'
+  | 'star';
 
 export interface Token {
   kind: TokenKind;
@@ -56,12 +60,21 @@ const IDENT = /[_A-Za-z0-9]/;
 
 const SIGIL: Record<string, TokenKind> = {
   '@': 'const',
-  ':': 'emph',
   '#': 'underline',
   '\\': 'lambda',
 };
 
-const STRUCTURAL: Record<string, TokenKind> = { '(': 'open', ')': 'close', ',': 'comma', '=': 'eq' };
+const STRUCTURAL: Record<string, TokenKind> = {
+  '(': 'open',
+  ')': 'close',
+  ',': 'comma',
+  '=': 'eq',
+  ':': 'colon',
+  '*': 'star',
+};
+
+/** The one structural thing longer than a character, so it is looked for first. */
+const arrowAt = (text: string, p: number) => text[p] === '-' && text[p + 1] === '>';
 
 /** 1-based column of a token, for diagnostics. */
 export const columnOf = (t: Token) => t.start + 1;
@@ -88,6 +101,12 @@ export function tokenize(text: string, line: number, from = 0): Token[] {
   while (p < text.length) {
     if (/\s/.test(text[p])) {
       p++;
+      continue;
+    }
+
+    if (arrowAt(text, p)) {
+      push('arrow', p, p + 2);
+      p += 2;
       continue;
     }
 
@@ -132,7 +151,8 @@ export function tokenize(text: string, line: number, from = 0): Token[] {
       !/\s/.test(text[p]) &&
       !SIGIL[text[p]] &&
       !STRUCTURAL[text[p]] &&
-      !IDENT.test(text[p])
+      !IDENT.test(text[p]) &&
+      !arrowAt(text, p)
     ) {
       p++;
     }

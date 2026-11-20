@@ -3,20 +3,35 @@ import { test } from 'node:test';
 import type { Block } from '../scroll/ast';
 import { E } from '../scroll/errors';
 import { parseScroll } from '../scroll/parse';
-import { con, freeVars, parseTerm, reduceOnce, size, subst, v, type Term } from '../scroll/term';
-import { texOfName, texOfTerm } from '../scroll/tex';
+import {
+  app,
+  con,
+  freeVars,
+  parseTerm,
+  reduceOnce,
+  size,
+  subst,
+  v,
+  type Delta,
+  type Term,
+} from '../scroll/term';
+import { texOfName, texOfSymbol, texOfTerm, texOfType } from '../scroll/tex';
+import { arrow, base, sameType, showType, STAR, type Type } from '../scroll/type';
 import { tokenize } from '../scroll/tokens';
 
-/** Parse a term the way a `=` line does, but without needing the line. */
+const N = base('Nat');
+const NN = arrow(N, N);
+
+/** Parse a term the way a `=` line does, but without the line or a scope to check against. */
 const term = (src: string): Term => parseTerm(tokenize(src, 1));
 
-/** A term as plain lambda notation, so a test can say what it means in one line. */
+/** A term as plain notation, so a test can say what it means in one line. */
 function show(t: Term, prec = 0): string {
   switch (t.t) {
     case 'var':
       return t.name;
     case 'lam': {
-      const s = `\\${t.param}.${show(t.body)}`;
+      const s = `\\${t.param}:${showType(t.type)}.${show(t.body)}`;
       return prec > 0 ? `(${s})` : s;
     }
     case 'app': {
@@ -30,26 +45,53 @@ function show(t: Term, prec = 0): string {
 
 const parsed = (src: string) => show(term(src));
 
-/** Every step of the derivation of `src`, the original first, stopping after `limit`. */
-function steps(src: string, limit = 12): string[] {
-  const out = [show(term(src))];
-  let t = term(src);
-  for (let i = 0; i < limit; i++) {
-    const next = reduceOnce(t);
-    if (!next) break;
-    t = next;
-    out.push(show(t));
-  }
-  return out;
-}
-
-const normal = (src: string) => steps(src).at(-1);
-
 function fails(src: string, code: string) {
   assert.throws(() => term(src), (e: { code?: string }) => e.code === code, src);
 }
 
-// ---- the grammar ------------------------------------------------------------------------
+// ---- types ------------------------------------------------------------------------------
+
+/** The type of the only param of a one-param term line, which is how a type gets parsed. */
+function typeOf(src: string): Type {
+  const [b] = parseScroll(`@Nat : *\n\n@B : *\n\nx : ${src} = x\n`).blocks.slice(-1);
+  assert.equal(b.kind, 'term');
+  return (b as Extract<Block, { kind: 'term' }>).params[0].type;
+}
+
+test('an arrow groups to the right, which is what makes a type read as an argument list', () => {
+  assert.deepEqual(typeOf('Nat -> Nat -> Nat'), arrow(N, arrow(N, N)));
+  assert.equal(showType(typeOf('Nat -> Nat -> Nat')), 'Nat -> Nat -> Nat');
+});
+
+test('brackets in a type group and do nothing else', () => {
+  assert.deepEqual(typeOf('(Nat -> Nat) -> Nat'), arrow(NN, N));
+  assert.equal(showType(typeOf('(Nat -> Nat) -> Nat')), '(Nat -> Nat) -> Nat');
+  assert.deepEqual(typeOf('(Nat)'), N);
+});
+
+test('types are equal when they are written the same, there being nothing to unify', () => {
+  assert.ok(sameType(arrow(N, N), typeOf('Nat -> Nat')));
+  assert.ok(!sameType(arrow(N, N), N));
+  assert.ok(!sameType(base('Nat'), base('B')));
+});
+
+test('a base type has to be declared, because no type anywhere is inferred', () => {
+  broken('@Nat : *\n\n@Bad : Blah -> Nat\n', E.UNKNOWN_TYPE);
+  broken('@Nat : *\n\n= \\x : Blah x\n', E.UNKNOWN_TYPE);
+});
+
+test('a star is a type on its own and never part of one', () => {
+  assert.deepEqual(parseScroll('@Nat : *\n').blocks.length, 1);
+  for (const bad of ['@P : * -> *\n', '@P : Nat -> *\n']) {
+    assert.throws(
+      () => parseScroll(`@Nat : *\n\n${bad}`),
+      (e: { code?: string }) => e.code === E.STAR_IN_TYPE,
+      bad,
+    );
+  }
+});
+
+// ---- the term grammar -------------------------------------------------------------------
 
 test('application associates to the left', () => {
   assert.equal(parsed('f g x'), 'f g x');
@@ -58,19 +100,27 @@ test('application associates to the left', () => {
 });
 
 test("a binder's body is the rest of its context, so it runs as far right as it can", () => {
-  assert.equal(parsed('\\x f x'), '\\x.f x');
-  assert.equal(parsed('(\\x f) x'), '(\\x.f) x');
-  assert.equal(parsed('\\x \\y x y'), '\\x.\\y.x y');
+  assert.equal(parsed('\\x : Nat f x'), '\\x:Nat.f x');
+  assert.equal(parsed('(\\x : Nat f) x'), '(\\x:Nat.f) x');
+  assert.equal(parsed('\\x : Nat \\y : Nat x y'), '\\x:Nat.\\y:Nat.x y');
+});
+
+test("a binder's type is greedy too, so the body starts where the type stops", () => {
+  assert.equal(parsed('\\f : Nat -> Nat f x'), '\\f:Nat -> Nat.f x');
+  assert.equal(parsed('\\f : (Nat -> Nat) -> Nat f'), '\\f:(Nat -> Nat) -> Nat.f');
+});
+
+test('a binder with no type is an error, since there is nothing to infer one from', () => {
+  fails('\\x x', E.MISSING_TYPE);
 });
 
 test('brackets around one term are only brackets', () => {
   assert.equal(parsed('((x))'), 'x');
-  assert.equal(parsed('(\\x x) y'), '(\\x.x) y');
+  assert.equal(parsed('(\\x : Nat x) y'), '(\\x:Nat.x) y');
 });
 
 test('a term is names, brackets, application, binders and calls, and nothing else', () => {
   fails('x + y', E.NOT_A_TERM);
-  fails(':emph', E.NOT_A_TERM);
   fails('#under', E.NOT_A_TERM);
   // A comma only separates arguments, so outside a call there is nothing for it to separate.
   fails('x, y', E.NOT_A_TERM);
@@ -78,7 +128,7 @@ test('a term is names, brackets, application, binders and calls, and nothing els
 
 test('a bracket with no term in it, and a binder with no body, are both empty', () => {
   fails('()', E.EMPTY_TERM);
-  fails('\\x', E.EMPTY_TERM);
+  fails('\\x : Nat', E.EMPTY_TERM);
   fails('f ()', E.EMPTY_TERM);
 });
 
@@ -90,124 +140,151 @@ test('an unmatched bracket is reported from the side that has no partner', () =>
 // ---- substitution -----------------------------------------------------------------------
 
 test('free variables are the ones no binder above them accounts for', () => {
-  assert.deepEqual([...freeVars(term('\\x f x y'))], ['f', 'y']);
-  assert.deepEqual([...freeVars(term('\\x \\y x y'))], []);
+  assert.deepEqual([...freeVars(term('\\x : Nat f x y'))], ['f', 'y']);
+  assert.deepEqual([...freeVars(term('\\x : Nat \\y : Nat x y'))], []);
 });
 
 test('substitution replaces the free occurrences and leaves a shadowed name alone', () => {
   assert.equal(show(subst(term('f x'), 'x', v('y'))), 'f y');
-  assert.equal(show(subst(term('\\x x'), 'x', v('y'))), '\\x.x');
+  assert.equal(show(subst(term('\\x : Nat x'), 'x', v('y'))), '\\x:Nat.x');
 });
 
-test('a binder that would capture the argument is renamed first', () => {
+test('a binder that would capture the argument is renamed first, keeping its type', () => {
   // The `y` being substituted in is free, so the binder `y` cannot be allowed to catch it.
-  assert.equal(show(subst(term('\\y x'), 'x', v('y'))), '\\y_1.y');
-  assert.equal(normal('(\\x \\y x) y'), '\\y_1.y');
+  assert.equal(show(subst(term('\\y : Nat x'), 'x', v('y'))), '\\y_1:Nat.y');
 });
 
 test('renaming reuses the name it came from, counting up rather than piling suffixes on', () => {
-  assert.equal(show(subst(term('\\y_1 x'), 'x', v('y_1'))), '\\y_2.y_1');
+  assert.equal(show(subst(term('\\y_1 : Nat x'), 'x', v('y_1'))), '\\y_2:Nat.y_1');
 });
 
 test('nothing is renamed when nothing would be captured', () => {
-  assert.equal(normal('(\\x \\y x) z'), '\\y.z');
+  assert.equal(show(subst(term('\\y : Nat x'), 'x', v('z'))), '\\y:Nat.z');
 });
 
 // ---- reduction --------------------------------------------------------------------------
 
+/** Every step of the derivation of `src`, the original first, stopping after `limit`. */
+function steps(src: string, delta: Delta = {}, limit = 12): string[] {
+  let t = term(src);
+  const out = [show(t)];
+  for (let i = 0; i < limit; i++) {
+    const next = reduceOnce(t, delta);
+    if (!next) break;
+    t = next;
+    out.push(show(t));
+  }
+  return out;
+}
+
 test('a term with no redex is already in normal form', () => {
-  assert.equal(reduceOnce(term('\\x f x')), undefined);
+  assert.equal(reduceOnce(term('\\x : Nat f x')), undefined);
   assert.equal(reduceOnce(term('f g x')), undefined);
 });
 
 test('one step at a time, leftmost and outermost first', () => {
-  assert.deepEqual(steps('(\\f \\x f (f x)) (\\y y) z'), [
-    '(\\f.\\x.f (f x)) (\\y.y) z',
-    '(\\x.(\\y.y) ((\\y.y) x)) z',
-    '(\\y.y) ((\\y.y) z)',
-    '(\\y.y) z',
+  assert.deepEqual(steps('(\\f : Nat -> Nat \\x : Nat f (f x)) (\\y : Nat y) z'), [
+    '(\\f:Nat -> Nat.\\x:Nat.f (f x)) (\\y:Nat.y) z',
+    '(\\x:Nat.(\\y:Nat.y) ((\\y:Nat.y) x)) z',
+    '(\\y:Nat.y) ((\\y:Nat.y) z)',
+    '(\\y:Nat.y) z',
     'z',
   ]);
 });
 
 test('reduction goes under a binder too, so a normal form really is one', () => {
-  assert.deepEqual(steps('\\x (\\y y) x'), ['\\x.(\\y.y) x', '\\x.x']);
+  assert.deepEqual(steps('\\x : Nat (\\y : Nat y) x'), ['\\x:Nat.(\\y:Nat.y) x', '\\x:Nat.x']);
 });
 
-test('the outermost redex is taken first, which is what finds a normal form when one exists', () => {
-  // The argument diverges, but normal order never looks at it, so this terminates.
-  assert.deepEqual(steps('(\\x \\y y) ((\\x x x) (\\x x x))', 3), ['(\\x.\\y.y) ((\\x.x x) (\\x.x x))', '\\y.y']);
+test('the outermost redex is taken first, so an argument never looked at is never reduced', () => {
+  assert.deepEqual(steps('(\\x : Nat \\y : Nat y) ((\\z : Nat z) w)', {}, 3), [
+    '(\\x:Nat.\\y:Nat.y) ((\\z:Nat.z) w)',
+    '\\y:Nat.y',
+  ]);
 });
 
-test('a term with no normal form keeps reducing to itself, at a constant size', () => {
-  const omega = steps('(\\x x x) (\\x x x)', 5);
-  assert.equal(omega.length, 6);
-  assert.equal(new Set(omega).size, 1);
-});
-
-test('a term can grow without bound, which is what the browser watches the size for', () => {
-  // Church 3 cubed is 3^27, so this neither terminates nor stays small. It is the case the
-  // size guard exists for: the step count is harmless, the width of each term is not.
-  const three = '(\\f \\x f (f (f x)))';
-  let t = term(`${three} ${three} ${three}`);
+test('a well-typed term cannot diverge, but it can still grow, which the browser watches', () => {
+  // Church two applied to itself: it terminates, as every typed term does, but the term it
+  // passes through is several times the one it started as. The size guard exists for that.
+  const two = (t: string) => `(\\f : ${t} -> ${t} \\x : ${t} f (f x))`;
+  const src = `${two('Nat -> Nat')} ${two('Nat')}`;
+  let t = term(src);
   const first = size(t);
   let largest = first;
-  for (let i = 0; i < 200; i++) {
+  let n = 0;
+  for (;;) {
     const next = reduceOnce(t);
-    assert.ok(next, 'should still have a redex');
+    if (!next) break;
     t = next;
     largest = Math.max(largest, size(t));
+    assert.ok(++n < 100, 'a typed term has to stop');
   }
-  assert.ok(largest > first * 20, `grew from ${first} to ${largest}`);
+  assert.ok(largest > first, `grew from ${first} to ${largest}`);
 });
 
-// ---- rendering --------------------------------------------------------------------------
-
-test('a name is set by what it looks like: a letter, a command, or text', () => {
-  assert.equal(texOfName('l_1'), 'l_{1}');
-  assert.equal(texOfName('lambda_1'), '\\lambda_{1}');
-  assert.equal(texOfName('lamb_1'), '\\text{lamb}_{1}');
-  assert.equal(texOfName('n'), 'n');
-  assert.equal(texOfName('alpha'), '\\alpha');
-});
-
-test('a single character is never looked up as a command, so P is a variable not a pilcrow', () => {
-  assert.equal(texOfName('P'), 'P');
-});
-
-test('only the brackets that change the reading survive', () => {
-  assert.equal(texOfTerm(term('\\x f x')), '\\lambda x.f\\,x');
-  assert.equal(texOfTerm(term('(\\x x) y')), '(\\lambda x.x)\\,y');
-  assert.equal(texOfTerm(term('f (g x)')), 'f\\,(g\\,x)');
-  assert.equal(texOfTerm(term('f g x')), 'f\\,g\\,x');
-  assert.equal(texOfTerm(term('((f) (g))')), 'f\\,g');
-});
-
-// ---- the block --------------------------------------------------------------------------
+// ---- the blocks -------------------------------------------------------------------------
 
 const blocks = (src: string): Block[] => parseScroll(src).blocks;
 const kinds = (src: string) => blocks(src).map((b) => b.kind);
+const PRE = '@Nat : *\n\n@zero : Nat\n\n@succ : Nat -> Nat\n\n';
 
-test('a line opening with = is a term block', () => {
-  const [b] = blocks('= \\x x\n');
-  assert.equal(b.kind, 'term');
-  assert.equal(b.kind === 'term' && show(b.term), '\\x.x');
+const broken = (src: string, code: string) =>
+  assert.throws(() => parseScroll(src), (e: { code?: string }) => e.code === code, src);
+
+/** The last term block in a document, wherever it is nested. */
+function lastTerm(src: string): Extract<Block, { kind: 'term' }> {
+  const found: Extract<Block, { kind: 'term' }>[] = [];
+  const walk = (bs: Block[]) => {
+    for (const b of bs) {
+      if (b.kind === 'term') found.push(b);
+      if (b.kind === 'heading' || b.kind === 'quote' || b.kind === 'defn') walk(b.children);
+      if (b.kind === 'list') for (const it of b.items) walk(it.children);
+    }
+  };
+  walk(blocks(src));
+  return found[found.length - 1];
+}
+
+test('a line opening with = is a term block, with nothing in its context', () => {
+  const b = lastTerm(`${PRE}= @zero()\n`);
+  assert.deepEqual(b.params, []);
+  assert.equal(show(b.term), '@zero()');
+});
+
+test('params in front of the = are the types of the free variables, and Γ at the root', () => {
+  const b = lastTerm(`${PRE}f : Nat -> Nat, x : Nat = f x\n`);
+  assert.deepEqual(
+    b.params.map((p) => `${p.name}:${showType(p.type)}`),
+    ['f:Nat -> Nat', 'x:Nat'],
+  );
+  assert.equal(show(b.term), 'f x');
+});
+
+test('a free variable with no param to type it has no type at all, so it is an error', () => {
+  broken(`${PRE}= y\n`, E.FREE_VARIABLE);
+  broken(`${PRE}x : Nat = f x\n`, E.FREE_VARIABLE);
+});
+
+test('a name cannot be given a type twice on one line', () => {
+  broken(`${PRE}x : Nat, x : Nat = x\n`, E.DUPLICATE_PARAM);
 });
 
 test('a term is not prose, so it ends the run it lands in rather than joining it', () => {
-  assert.deepEqual(kinds('one\ntwo\n= x\nthree\nfour\n'), ['list', 'term', 'list']);
-  assert.deepEqual(kinds('one\n= x\n'), ['line', 'term']);
+  assert.deepEqual(kinds(`${PRE}one\ntwo\n= @zero()\nthree\nfour\n`).slice(3), [
+    'list',
+    'term',
+    'list',
+  ]);
 });
 
 test('a term ends with its line, so nothing under it can be its body', () => {
-  assert.throws(
-    () => parseScroll('= \\x x\n  more\n'),
-    (e: { code?: string }) => e.code === E.UNEXPECTED_INDENT,
-  );
+  broken(`${PRE}= @zero()\n  more\n`, E.UNEXPECTED_INDENT);
 });
 
-test('a term line still needs a term on it', () => {
-  assert.throws(() => parseScroll('=\n'), (e: { code?: string }) => e.code === E.EMPTY_TERM);
+test('a word followed by a colon is ordinary prose, not a term line that went wrong', () => {
+  assert.deepEqual(kinds('Note: 2 + 2 = 4 is a fact.\n'), ['line']);
+  // The type is not one anything declared, so the line was never a term line to begin with.
+  assert.deepEqual(kinds(`${PRE}x : Blah = x\n`).slice(3), ['line']);
 });
 
 test('an escaped equals is prose, which is how a line can start with one', () => {
@@ -216,23 +293,75 @@ test('an escaped equals is prose, which is how a line can start with one', () =>
 
 // ---- definitions ------------------------------------------------------------------------
 
-/** Every term block in a document, in the order they appear, whatever they are nested in. */
-function termBlocks(bs: Block[]): Extract<Block, { kind: 'term' }>[] {
-  return bs.flatMap((b) => {
-    if (b.kind === 'term') return [b];
-    if (b.kind === 'heading' || b.kind === 'quote' || b.kind === 'defn') return termBlocks(b.children);
-    if (b.kind === 'list') return b.items.flatMap((it) => termBlocks(it.children));
-    return [];
-  });
-}
+test('a name with a type and a term line below it is a descriptive definition', () => {
+  const [b] = blocks(`${PRE}@Twice : Nat\n  f : Nat -> Nat, x : Nat = f (f x)\n`).slice(-1);
+  assert.equal(b.kind, 'defn');
+  if (b.kind !== 'defn') return;
+  assert.deepEqual(b.declared, N);
+  assert.deepEqual(
+    b.params.map((p) => p.name),
+    ['f', 'x'],
+  );
+  assert.equal(show(b.body!), 'f (f x)');
+});
+
+test('a name with a type and no term line is an axiom, which is nullary and never unfolds', () => {
+  const [b] = blocks('@Nat : *\n\n@zero : Nat\n').slice(-1);
+  assert.equal(b.kind, 'defn');
+  if (b.kind !== 'defn') return;
+  assert.deepEqual(b.params, []);
+  assert.equal(b.body, undefined);
+  assert.equal(reduceOnce(con('zero', []), { zero: { sort: 'term', type: N, params: [] } }), undefined);
+});
+
+test('an axiom gets its arrows from its own type, which is what applies it', () => {
+  const b = lastTerm(`${PRE}= @succ() @zero()\n`);
+  assert.equal(show(b.term), '@succ() @zero()');
+});
+
+test('": *" declares a base type, and a type is not something a term defines', () => {
+  const [b] = blocks('@Nat : *\n  The natural numbers.\n').slice(-1);
+  assert.equal(b.kind === 'defn' && b.declared?.k, 'star');
+  broken('@Nat : *\n\n@B : *\n  n : Nat = n\n', E.WRONG_SORT);
+  broken('@Nat : *\n\n= @Nat()\n', E.WRONG_SORT);
+});
+
+test('a definition with no type on it is ill-formed, so it never reaches the context', () => {
+  const src = '@Loose\n  Described, but with no type written for it.\n';
+  const [b] = blocks(src).slice(-1);
+  assert.equal(b.kind === 'defn' && b.declared, undefined);
+  broken(`${src}\n= @Loose()\n`, E.UNKNOWN_CONSTANT);
+});
+
+test('a definition head is the name and its type, and nothing else belongs on it', () => {
+  broken('@Nat : *\n\n@Bad : Nat and more\n', E.BAD_DEFINITION);
+});
+
+test('a definition and its body are one thing, so a blank line between them is not one', () => {
+  broken('@Nat : *\n\n@Id : Nat\n\n  x : Nat = x\n', E.BAD_DEFINITION);
+});
+
+test('which of two terms defines the constant is unclear, so two is not allowed', () => {
+  broken(`${PRE}@Id : Nat\n  x : Nat = x\n  y : Nat = y\n`, E.TOO_MANY_TERMS);
+});
+
+test('prose can sit beside the term that defines the constant', () => {
+  const [b] = blocks(`${PRE}@Id : Nat\n  The one that gives back what it was given.\n\n  x : Nat = x\n`).slice(-1);
+  assert.equal(b.kind === 'defn' && b.children.length, 2);
+  assert.equal(b.kind === 'defn' && show(b.body!), 'x');
+});
+
+// ---- delta reduction --------------------------------------------------------------------
+
+const ID = `${PRE}@Id : Nat\n  x : Nat = x\n\n`;
 
 /** The derivation of the last term line in `src`, reduced against what that line can see. */
 function derive(src: string, limit = 12): string[] {
-  const block = termBlocks(blocks(src)).at(-1)!;
-  const out = [show(block.term)];
-  let t = block.term;
+  const b = lastTerm(src);
+  const out = [show(b.term)];
+  let t = b.term;
   for (let i = 0; i < limit; i++) {
-    const next = reduceOnce(t, block.delta);
+    const next = reduceOnce(t, b.delta);
     if (!next) break;
     t = next;
     out.push(show(t));
@@ -240,132 +369,119 @@ function derive(src: string, limit = 12): string[] {
   return out;
 }
 
-const broken = (src: string, code: string) =>
-  assert.throws(() => parseScroll(src), (e: { code?: string }) => e.code === code, src);
-
-const IDENTITY = '@Id(x)\n  = x\n';
-
-test('a name with brackets and a body below it is a definition', () => {
-  const [b] = blocks(IDENTITY);
-  assert.equal(b.kind, 'defn');
-  assert.ok(b.kind === 'defn' && b.body);
-  assert.equal(b.kind === 'defn' && show(b.body!), 'x');
-  assert.deepEqual(b.kind === 'defn' && b.params, ['x']);
-});
-
-test('a definition takes only names, and nothing else belongs on its head', () => {
-  broken('@Bad(\\x x)\n  = x\n', E.BAD_DEFINITION);
-  broken('@Bad(x, x)\n  = x\n', E.BAD_DEFINITION);
-  broken('@Bad(x) and more\n  = x\n', E.BAD_DEFINITION);
-  broken('@Bad (x)\n  = x\n', E.BAD_DEFINITION);
-});
-
-test('a definition and its body are one thing, so a blank line between them is not one', () => {
-  broken('@Id(x)\n\n  = x\n', E.BAD_DEFINITION);
-});
-
-test('prose can sit beside the term that defines the constant', () => {
-  const src = '@Id(x)\n  The one that gives back what it was given.\n\n  = x\n';
-  const [b] = blocks(src);
-  assert.equal(b.kind === 'defn' && b.children.length, 2);
-  assert.equal(b.kind === 'defn' && show(b.body!), 'x');
-});
-
-test('which of two terms defines the constant is unclear, so two is not allowed', () => {
-  broken('@Id(x)\n  = x\n  = \\y y\n', E.TOO_MANY_TERMS);
-});
-
 test('a call unfolds to the right-hand side with the arguments put in', () => {
-  assert.deepEqual(derive(`${IDENTITY}\n= @Id(y)\n`), ['@Id(y)', 'y']);
+  assert.deepEqual(derive(`${ID}= @Id(@zero())\n`), ['@Id(@zero())', '@zero()']);
 });
 
 test('a constant takes its arguments all at once, not one after another', () => {
-  // Done in turn, the second substitution would reach into what the first put there and
-  // give `x x`. Together, the two names swap.
-  const src = '@Swap(a, b)\n  = b a\n\n= @Swap(y, x)\n';
-  assert.deepEqual(derive(src), ['@Swap(y, x)', 'x y']);
+  // Done in turn, the second substitution would reach into what the first put there.
+  const src = `${PRE}@Swap : Nat\n  a : Nat, b : Nat -> Nat = b a\n\n`;
+  assert.deepEqual(derive(`${src}y : Nat, x : Nat -> Nat = @Swap(y, x)\n`), ['@Swap(y, x)', 'x y']);
 });
 
 test('unfolding renames a binder that would catch one of the arguments', () => {
-  const src = '@K(a)\n  = \\x a\n\n= @K(x)\n';
-  assert.deepEqual(derive(src), ['@K(x)', '\\x_1.x']);
-});
-
-test('a constant takes no arguments as readily as it takes some', () => {
-  const src = '@True()\n  = \\a \\b a\n\n= @True() p q\n';
-  assert.deepEqual(derive(src, 3), ['@True() p q', '(\\a.\\b.a) p q', '(\\b.p) q', 'p']);
+  const src = `${PRE}@K : Nat -> Nat\n  a : Nat = \\x : Nat a\n\n`;
+  assert.deepEqual(derive(`${src}x : Nat = @K(x)\n`), ['@K(x)', '\\x_1:Nat.x']);
 });
 
 test('a call is a redex like any other, so the leftmost and outermost goes first', () => {
-  // The constant unfolds before anything in its own argument is touched.
-  const src = '@Fst(a, b)\n  = a\n\n= @Fst(z, (\\x x) w)\n';
-  assert.deepEqual(derive(src), ['@Fst(z, (\\x.x) w)', 'z']);
+  const src = `${PRE}@Fst : Nat\n  a : Nat, b : Nat = a\n\n`;
+  assert.deepEqual(derive(`${src}z : Nat = @Fst(z, (\\x : Nat x) z)\n`), [
+    '@Fst(z, (\\x:Nat.x) z)',
+    'z',
+  ]);
 });
 
-test('what a call cannot unfold to, it reduces inside of instead', () => {
-  // A term line can never reach this, because a name it cannot unfold is an error there.
-  // The browser is handed Δ as data, though, so a call with nothing to unfold to has to
-  // behave like a free variable rather than stop the derivation.
-  const t = con('Snd', [term('(\\x x) w')]);
-  assert.equal(show(reduceOnce(t, {})!), '@Snd(w)');
-  assert.equal(reduceOnce(con('Snd', [v('w')]), {}), undefined);
+test('an axiom has no body, so it is inert and its arguments reduce instead', () => {
+  const delta: Delta = { Snd: { sort: 'term', type: N, params: [{ name: 'a', type: N }] } };
+  const t = con('Snd', [term('(\\x : Nat x) w')]);
+  assert.equal(show(reduceOnce(t, delta)!), '@Snd(w)');
+  assert.equal(reduceOnce(con('Snd', [v('w')]), delta), undefined);
 });
 
 // ---- the delta context ------------------------------------------------------------------
 
 test('a definition is visible to what follows it, and to what is nested in that', () => {
-  assert.deepEqual(derive(`${IDENTITY}\nSection\n  = @Id(y)\n`), ['@Id(y)', 'y']);
+  assert.deepEqual(derive(`${ID}Section\n  = @Id(@zero())\n`), ['@Id(@zero())', '@zero()']);
 });
 
 test('a definition is not visible before itself, which is what rules recursion out', () => {
-  broken('= @Id(y)\n\n@Id(x)\n  = x\n', E.UNKNOWN_CONSTANT);
-  broken('@Loop(x)\n  = @Loop(x)\n', E.UNKNOWN_CONSTANT);
+  broken(`${PRE}= @Id(@zero())\n\n@Id : Nat\n  x : Nat = x\n`, E.UNKNOWN_CONSTANT);
+  broken(`${PRE}@Loop : Nat\n  x : Nat = @Loop(x)\n`, E.UNKNOWN_CONSTANT);
 });
 
 test('what a body defines stays in the body', () => {
-  broken('Section\n  @Id(x)\n    = x\n\n= @Id(y)\n', E.UNKNOWN_CONSTANT);
+  broken(`${PRE}Section\n  @Id : Nat\n    x : Nat = x\n\n= @Id(@zero())\n`, E.UNKNOWN_CONSTANT);
 });
 
-test('a body with no term in it describes a constant that nothing defines', () => {
-  const src = '@Id(x)\n  Only prose in here.\n';
-  const [b] = blocks(src);
-  assert.equal(b.kind === 'defn' && b.body, undefined);
-  broken(`${src}\n= @Id(y)\n`, E.UNKNOWN_CONSTANT);
-});
-
-test('a call has to be given as many arguments as the definition took names', () => {
-  broken(`${IDENTITY}\n= @Id(y, z)\n`, E.BAD_ARITY);
-  broken(`${IDENTITY}\n= @Id()\n`, E.BAD_ARITY);
+test('a call has to be given as many arguments as the definition took params', () => {
+  broken(`${ID}= @Id(@zero(), @zero())\n`, E.BAD_ARITY);
+  broken(`${ID}= @Id()\n`, E.BAD_ARITY);
+  broken(`${PRE}= @zero(@zero())\n`, E.BAD_ARITY);
 });
 
 test('a name in a term is a call, so it needs the brackets that make it one', () => {
-  broken(`${IDENTITY}\n= @Id y\n`, E.CALL_NEEDS_ARGS);
+  broken(`${PRE}= @zero\n`, E.CALL_NEEDS_ARGS);
 });
 
 test('prose can mention a constant that nothing defines, because prose only mentions it', () => {
   assert.deepEqual(kinds('Nothing defines @Nowhere here, and that is fine.\n'), ['line']);
-  assert.deepEqual(kinds('@Nowhere(x) is only a mention without a body.\n'), ['line']);
 });
 
 test('a term block carries the definitions it reaches, and only those', () => {
-  const src = '@A(x)\n  = x\n\n@B(x)\n  = @A(x)\n\n@C(x)\n  = x\n\n= @B(y)\n';
-  const [block] = termBlocks(blocks(src)).slice(-1);
-  assert.deepEqual(Object.keys(block.delta).sort(), ['A', 'B']);
+  const src = `${PRE}@A : Nat\n  x : Nat = x\n\n@B : Nat\n  x : Nat = @A(x)\n\n@C : Nat\n  x : Nat = x\n\n= @B(@zero())\n`;
+  assert.deepEqual(Object.keys(lastTerm(src).delta).sort(), ['A', 'B', 'zero']);
+});
+
+test('a term line in a definition is handed the type that definition declared', () => {
+  const src = `${PRE}@Twice : Nat\n  f : Nat -> Nat, x : Nat = f (f x)\n`;
+  assert.deepEqual(lastTerm(src).expect, N);
+  assert.equal(lastTerm(`${PRE}= @zero()\n`).expect, undefined);
+});
+
+// ---- rendering --------------------------------------------------------------------------
+
+test('a name is set by what it looks like: one letter is a variable, more is text', () => {
+  assert.equal(texOfName('l_1'), 'l_{1}');
+  assert.equal(texOfName('lamb_1'), '\\text{lamb}_{1}');
+  assert.equal(texOfName('n'), 'n');
+});
+
+test('only a name written in prose may name a symbol, so a constant keeps its spelling', () => {
+  assert.equal(texOfSymbol('lambda_1'), '\\lambda_{1}');
+  assert.equal(texOfSymbol('alpha'), '\\alpha');
+  // The same names inside a term or a type are the names somebody wrote, and nothing else.
+  assert.equal(texOfName('lambda_1'), '\\text{lambda}_{1}');
+  assert.equal(texOfName('succ', 'bold'), '\\textbf{succ}');
+  assert.equal(texOfName('alpha', 'italic'), '\\textit{alpha}');
+});
+
+test('a single character is never looked up as a command, so P is a variable not a pilcrow', () => {
+  assert.equal(texOfName('P'), 'P');
+  assert.equal(texOfSymbol('P'), 'P');
+});
+
+test('a face adds weight or slope without changing the shape the name earned', () => {
+  assert.equal(texOfName('F', 'bold'), '\\boldsymbol{F}');
+  assert.equal(texOfName('Succ', 'bold'), '\\textbf{Succ}');
+  assert.equal(texOfName('Nat', 'italic'), '\\textit{Nat}');
+  assert.equal(texOfName('n', 'italic'), 'n');
+});
+
+test('a type is set in italics, bracketed only where the arrows would read differently', () => {
+  assert.equal(texOfType(N), '\\textit{Nat}');
+  assert.equal(texOfType(arrow(N, arrow(N, N))), '\\textit{Nat} \\to \\textit{Nat} \\to \\textit{Nat}');
+  assert.equal(texOfType(arrow(NN, N)), '(\\textit{Nat} \\to \\textit{Nat}) \\to \\textit{Nat}');
+  assert.equal(texOfType(STAR), '\\ast');
+});
+
+test('only the brackets that change the reading survive', () => {
+  assert.equal(texOfTerm(term('\\x : Nat f x')), '\\lambda x{:}\\textit{Nat}.f\\,x');
+  assert.equal(texOfTerm(term('(\\x : Nat x) y')), '(\\lambda x{:}\\textit{Nat}.x)\\,y');
+  assert.equal(texOfTerm(term('f (g x)')), 'f\\,(g\\,x)');
+  assert.equal(texOfTerm(term('f g x')), 'f\\,g\\,x');
 });
 
 test('a call is self-delimiting, so it is set without brackets around it', () => {
-  const src = '@Fst(a, b)\n  = a\n\n= @Fst(\\x x, y) z\n';
-  const block = termBlocks(blocks(src)).at(-1)!;
-  assert.equal(texOfTerm(block.term), '\\textbf{Fst}(\\lambda x.x,\\,y)\\,z');
-});
-
-test('a constant is set by the same rule as any other name, in bold', () => {
-  // Bold is the weight `@name` already has in prose; the shape is the variable's shape.
-  assert.equal(texOfTerm(con('F', [v('x')])), '\\boldsymbol{F}(x)');
-  assert.equal(texOfTerm(con('Succ_0', [])), '\\textbf{Succ}_{\\boldsymbol{0}}()');
-  assert.equal(texOfName('Succ_0'), '\\text{Succ}_{0}');
-});
-
-test('a constant named after a command is that symbol, in bold', () => {
-  assert.equal(texOfName('alpha', true), '\\boldsymbol{\\alpha}');
+  assert.equal(texOfTerm(app(con('Fst', [v('x'), v('y')]), v('z'))), '\\textbf{Fst}(x,\\,y)\\,z');
 });

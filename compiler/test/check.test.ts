@@ -1,0 +1,299 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { Block } from '../scroll/ast';
+import { check, lookup, trace, type Deriv } from '../scroll/check';
+import { parseScroll } from '../scroll/parse';
+import { reduceOnce } from '../scroll/term';
+import { texOfDerived, texOfTerm } from '../scroll/tex';
+import { arrow, base, showType } from '../scroll/type';
+
+const N = base('Nat');
+const PRE =
+  '@Nat : *\n\n@B : *\n\n@zero : Nat\n\n@succ : Nat -> Nat\n\n' +
+  '@two : Nat\n  = @succ() (@succ() @zero())\n\n' +
+  '@twice : Nat\n  f : Nat -> Nat, x : Nat = f (f x)\n\n';
+
+/** The last term line in a document, wherever it is nested. */
+function lastTerm(src: string): Extract<Block, { kind: 'term' }> {
+  const found: Extract<Block, { kind: 'term' }>[] = [];
+  const walk = (bs: Block[]) => {
+    for (const b of bs) {
+      if (b.kind === 'term') found.push(b);
+      if (b.kind === 'heading' || b.kind === 'quote' || b.kind === 'defn') walk(b.children);
+      if (b.kind === 'list') for (const it of b.items) walk(it.children);
+    }
+  };
+  walk(parseScroll(src).blocks);
+  return found[found.length - 1];
+}
+
+const checked = (src: string) => {
+  const b = lastTerm(PRE + src);
+  return check(b.params, b.term, b.delta, b.expect);
+};
+
+/** The type the last term line is given, or the reason it is given none. */
+function typed(src: string): string {
+  const r = checked(src);
+  return r.ok ? showType(r.deriv.type) : `fault: ${r.fault.message}`;
+}
+
+/** Every rule used in the tree, from the root down, left to right. */
+function rules(d: Deriv, into: string[] = []): string[] {
+  into.push(d.rule);
+  for (const p of d.premises) rules(p, into);
+  return into;
+}
+
+const treeOf = (src: string): Deriv => {
+  const r = checked(src);
+  assert.ok(r.ok, `expected ${src} to type`);
+  return r.deriv;
+};
+
+// ---- the four rules ---------------------------------------------------------------------
+
+test('(var) gives a name the type the context has for it', () => {
+  assert.equal(typed('x : Nat = x\n'), 'Nat');
+  assert.deepEqual(rules(treeOf('x : Nat = x\n')), ['var']);
+});
+
+test('(appl) takes the result of the arrow, and wants the argument to be its domain', () => {
+  assert.equal(typed('f : Nat -> Nat, x : Nat = f x\n'), 'Nat');
+  assert.deepEqual(rules(treeOf('f : Nat -> Nat, x : Nat = f x\n')), ['appl', 'var', 'var']);
+});
+
+test('(abst) adds the binder to the context and makes an arrow out of what it finds', () => {
+  assert.equal(typed('= \\x : Nat x\n'), 'Nat -> Nat');
+  assert.equal(typed('= \\x : Nat \\y : B x\n'), 'Nat -> B -> Nat');
+  assert.deepEqual(rules(treeOf('= \\x : Nat x\n')), ['abst', 'var']);
+});
+
+test('(const) checks each argument against the param and gives the declared type', () => {
+  const src = '@Twice : Nat\n  f : Nat -> Nat, x : Nat = f (f x)\n\ny : Nat = @Twice(@succ(), y)\n';
+  assert.equal(typed(src), 'Nat');
+  assert.deepEqual(rules(treeOf(src)), ['const', 'const', 'var']);
+});
+
+test('an axiom is a constant of its declared type, taking nothing', () => {
+  assert.equal(typed('= @zero()\n'), 'Nat');
+  assert.equal(typed('= @succ()\n'), 'Nat -> Nat');
+  assert.equal(typed('= @succ() @zero()\n'), 'Nat');
+});
+
+// ---- the context ------------------------------------------------------------------------
+
+test('the context grows going under a binder, and nowhere else', () => {
+  const root = treeOf('f : Nat -> Nat = \\x : Nat f x\n');
+  assert.deepEqual(
+    root.ctx.map((p) => p.name),
+    ['f'],
+  );
+  assert.deepEqual(
+    root.premises[0].ctx.map((p) => p.name),
+    ['f', 'x'],
+  );
+});
+
+test('a binder shadows an earlier name of its own, because the context is read from the right', () => {
+  assert.equal(typed('x : Nat -> Nat = \\x : Nat x\n'), 'Nat -> Nat');
+  assert.deepEqual(lookup([{ name: 'x', type: N }, { name: 'x', type: arrow(N, N) }], 'x'), arrow(N, N));
+  assert.equal(lookup([], 'x'), undefined);
+});
+
+// ---- what fails -------------------------------------------------------------------------
+
+test('a term that is not a function cannot be applied', () => {
+  assert.match(typed('x : Nat, y : Nat = x y\n'), /not a function/);
+});
+
+test('an argument of the wrong type is refused', () => {
+  assert.match(typed('f : Nat -> Nat, b : B = f b\n'), /type B, where an argument of type Nat/);
+});
+
+test('an argument of a call is checked against the param it fills', () => {
+  const src = '@Twice : Nat\n  f : Nat -> Nat, x : Nat = f (f x)\n\nb : B = @Twice(@succ(), b)\n';
+  assert.match(typed(src), /where "x" of "@Twice" is Nat/);
+});
+
+test('a definition has to have the type it was declared with', () => {
+  const r = checked('@Bad : Nat\n  f : Nat -> Nat = f\n');
+  assert.ok(!r.ok);
+  if (r.ok) return;
+  assert.match(r.fault.message, /declared Nat, but the term it is defined by has type Nat -> Nat/);
+  // The tree is complete; it is only the last comparison that failed, so it is still shown.
+  assert.ok(r.deriv);
+});
+
+test('a term line outside a definition has nothing to be compared against', () => {
+  assert.equal(typed('= \\x : Nat x\n'), 'Nat -> Nat');
+});
+
+test('a definition whose term misses its declared type cannot be called', () => {
+  // `@Bad` says Nat and its term is a function, so nothing may be built on it. The call is
+  // reported where it stands rather than taken on trust.
+  const BAD = '@Bad : Nat\n  x : Nat = \\y : Nat x\n\n';
+  assert.equal(typed(`${BAD}= @Bad(@zero())\n`), 'fault: "@Bad" does not have the type it declares, so it has none here');
+  // The definition's own block still says what went wrong with the definition itself.
+  assert.equal(typed(BAD.trimEnd() + '\n'), 'fault: declared Nat, but the term it is defined by has type Nat -> Nat');
+});
+
+test('a faulty definition never unfolds, so nothing it would contribute escapes', () => {
+  const BAD = '@Bad : Nat\n  x : Nat = \\y : Nat x\n\n';
+  const b = lastTerm(PRE + BAD + '= @Bad(@zero())\n');
+  assert.equal(reduceOnce(b.term, b.delta), undefined);
+});
+
+// ---- the derivation written out ---------------------------------------------------------
+
+const DELTA = (src: string) => lastTerm(PRE + src).delta;
+const traced = (src: string) => trace(treeOf(src), DELTA(src));
+
+/** Each line as the two columns read across: the term, then what was derived. */
+const written = (src: string): string[] =>
+  traced(src).lines.map(
+    (l) =>
+      `${l.term ? texOfTerm(l.term, 0, l) : ''} | ${l.step ? texOfDerived(l.step, l) : ''}`,
+  );
+
+/** Just the reasons, named, which is enough to see which lines exist at all. */
+const reasons = (src: string): string[] =>
+  traced(src).lines.map((l) =>
+    !l.step ? '-' : l.step.k === 'typed' ? l.step.rule : l.step.k === 'bind' ? `bind ${l.step.param.name}` : 'ctx',
+  );
+
+test('a variable gets no line, because its type was given by the context already', () => {
+  // Three nodes, `f`, `x` and the application, and only the application says anything new.
+  assert.deepEqual(reasons('f : Nat -> Nat, x : Nat = f x\n'), ['ctx', 'appl']);
+  // Two variables, two applications, still nothing for the variables.
+  assert.deepEqual(reasons('f : Nat -> Nat, x : Nat = f (f x)\n'), ['ctx', 'appl', 'appl']);
+});
+
+test('the walk is leftmost, so the lines read in the order the term reads', () => {
+  assert.deepEqual(written('f : Nat -> Nat, x : Nat = f (f x)\n'), [
+    'f\\,(f\\,x) | {\\scriptstyle(\\textit{var})}\\;\\;f{:}\\textit{Nat} \\to \\textit{Nat},\\; x{:}\\textit{Nat}',
+    'f\\,(f\\,x) | {\\scriptstyle(\\textit{appl})}\\;\\;f\\,x{:}\\textit{Nat}',
+    ' | {\\scriptstyle(\\textit{appl})}\\;\\;f\\,(f\\,x){:}\\textit{Nat}',
+  ]);
+});
+
+test('a binder gives up its annotation to the context, and the term comes back without it', () => {
+  assert.deepEqual(written('= \\x : Nat x\n'), [
+    // Written as the author wrote it. Nothing is derived yet, and there is no context.
+    '\\lambda x{:}\\textit{Nat}.x | ',
+    // The annotation has gone into Γ, so the term below has lost it.
+    '\\lambda x.x | {\\scriptstyle(\\textit{var})}\\;\\;x{:}\\textit{Nat}',
+    // The last line carries the whole term, so nothing stands beside it.
+    ' | {\\scriptstyle(\\textit{abst})}\\;\\;\\lambda x.x{:}\\textit{Nat} \\to \\textit{Nat}',
+  ]);
+});
+
+test('binders are opened outermost first, each on its own line', () => {
+  assert.deepEqual(reasons('= \\f : Nat -> Nat \\x : Nat f x\n'), [
+    '-',
+    'bind f',
+    'bind x',
+    'appl',
+    'abst',
+    'abst',
+  ]);
+});
+
+test('the context is stated once, on the opening line, and no line carries a turnstile', () => {
+  const { lines } = traced('f : Nat -> Nat, x : Nat = f x\n');
+  const [opening] = lines;
+  assert.equal(opening.step?.k, 'ctx');
+  // A closed term has no context to state, so its opening line is the bare term.
+  assert.equal(traced('= \\x : Nat x\n').lines[0].step, undefined);
+  for (const l of lines) {
+    const tex = l.step ? texOfDerived(l.step, l) : '';
+    assert.ok(!tex.includes('vdash'), tex);
+  }
+});
+
+test('a reason names its rule before the one thing it adds', () => {
+  const { lines } = traced('f : Nat -> Nat, x : Nat = f x\n');
+  const tex = texOfDerived(lines[lines.length - 1].step!, lines[lines.length - 1]);
+  assert.ok(tex.startsWith('{\\scriptstyle(\\textit{appl})}'), tex);
+  assert.ok(tex.endsWith('\\textit{Nat}'), tex);
+});
+
+test('a bound name arrives in the context with the type it was written with', () => {
+  const [, bind] = traced('= \\x : Nat x\n').lines;
+  assert.equal(bind.step?.k, 'bind');
+  if (bind.step?.k !== 'bind') return;
+  assert.deepEqual(bind.step.param, { name: 'x', type: N });
+});
+
+test('a settled constant of no arguments is a name, so it gives up its brackets', () => {
+  const lines = written('= @twice(@succ(), @zero())\n');
+  // Written as a call, because nothing has been settled about it yet.
+  assert.ok(lines[0].startsWith('\\textbf{twice}(\\textbf{succ}(),'), lines[0]);
+  // Once (const) has given `succ` its type, it is a name rather than a call.
+  assert.ok(lines[1].startsWith('\\textbf{twice}(\\textbf{succ},'), lines[1]);
+});
+
+test('settling a call contracts it, so the column of terms ends at a normal form', () => {
+  const { lines, cut } = traced('x : Nat = @twice(@succ(), x)\n');
+  assert.equal(cut, false);
+  // The reason shows the call it settled; the term beside it is what that call became.
+  const settled = lines[lines.length - 2];
+  assert.equal(texOfTerm(settled.term!, 0, settled), '\\textbf{succ}\\,(\\textbf{succ}\\,x)');
+});
+
+test('a constant met twice gets one line, like a variable, when it does not unfold', () => {
+  // `succ` is an axiom, so neither occurrence contracts and the second says nothing new.
+  assert.deepEqual(reasons('= @succ() (@succ() @zero())\n'), [
+    '-',
+    'const',
+    'const',
+    'appl',
+    'appl',
+  ]);
+});
+
+test('typing a call and contracting it are one line, the root included', () => {
+  // Were the two on separate lines the root would read as though it reduced for no reason.
+  const { lines } = traced('= @twice(@succ(), @zero())\n');
+  const settled = lines[lines.length - 2];
+  assert.equal(settled.step?.k === 'typed' && settled.step.rule, 'const');
+  assert.equal(
+    texOfTerm(settled.term!, 0, settled),
+    '\\textbf{succ}\\,(\\textbf{succ}\\,\\textbf{zero})',
+  );
+});
+
+test('a root that contracted gets a closing line, since its rule spoke of the term before', () => {
+  const { lines } = traced('= @twice(@succ(), @zero())\n');
+  const close = lines[lines.length - 1];
+  // No term beside it: the reason carries the normal form, and reduction is no rule.
+  assert.equal(close.term, undefined);
+  assert.equal(close.step?.k, 'done');
+  assert.equal(
+    close.step && texOfDerived(close.step, close),
+    '\\textbf{succ}\\,(\\textbf{succ}\\,\\textbf{zero}){:}\\textit{Nat}',
+  );
+  // A root that was already normal says it once, with its rule, and stops.
+  const normal = traced('= \\x : Nat @twice(@succ(), x)\n').lines;
+  assert.equal(normal[normal.length - 1].step?.k, 'typed');
+});
+
+test('every line of terms ends under a type, however the root was written', () => {
+  for (const src of [
+    '= \\x : Nat @twice(@succ(), x)\n',
+    'f : Nat -> Nat, x : Nat = f (f x)\n',
+    '= @twice(@succ(), @zero())\n',
+    '= @succ() @two()\n',
+    'x : Nat = x\n',
+  ]) {
+    const { lines } = traced(src);
+    const last = lines[lines.length - 1].step;
+    assert.ok(last && last.k !== 'bind', `${src} ends on nothing`);
+  }
+});
+
+test('a constant arriving from an unfolding is settled, having been checked where it was defined', () => {
+  // `zero` is never walked over here: it comes in when `two` unfolds. It is still a name.
+  const lines = written('= @twice(@succ(), @two())\n');
+  assert.ok(!lines[lines.length - 1].includes('zero}()'), lines[lines.length - 1]);
+});

@@ -70,4 +70,18 @@ export const E = {
   BAD_DEFINITION: 'S032',
   /** A definition body holding more than one term line, so which one defines it is unclear. */
   TOO_MANY_TERMS: 'S033',
+  /** A `:` with nothing after it that could be a type. */
+  BAD_TYPE: 'S034',
+  /** A base type nothing in scope declares `: *`. */
+  UNKNOWN_TYPE: 'S035',
+  /** A `*` anywhere but as a type on its own. */
+  STAR_IN_TYPE: 'S036',
+  /** A free variable in a term line that the params do not give a type to. */
+  FREE_VARIABLE: 'S037',
+  /** A type used where a term belongs, or a term where a type belongs. */
+  WRONG_SORT: 'S038',
+  /** Two params on one term line with the same name. */
+  DUPLICATE_PARAM: 'S039',
+  /** A binder with no type on it, which cannot be inferred because nothing here is. */
+  MISSING_TYPE: 'S040',
 } as const;

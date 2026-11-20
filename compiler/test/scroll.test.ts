@@ -172,7 +172,7 @@ test('a quote is a blockquote', () => {
 // ---- words --------------------------------------------------------------------------
 
 test('each sigil has its own rendering', () => {
-  assert.equal(html('@c :e #u\n'), '<p><strong>c</strong> <em>e</em> <u>u</u></p>');
+  assert.equal(html('@c #u\n'), '<p><strong>c</strong> <u>u</u></p>');
 });
 
 test('a backslash name in prose is set as maths, by what the name looks like', () => {

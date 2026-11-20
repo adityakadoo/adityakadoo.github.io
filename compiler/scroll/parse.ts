@@ -26,10 +26,12 @@
  * really does end — a body may span a blank line only when more of the body follows it.
  */
 import type { Block, Document, ListItem } from './ast';
+import { check } from './check';
 import { E, ScrollError } from './errors';
 import { INDENT, splitLines, type Line } from './lines';
-import { parseTerm, reachable, type Definition, type Delta } from './term';
+import { freeVars, parseTerm, reachable, type Definition, type Param } from './term';
 import { columnOf, tokenize, type Token } from './tokens';
+import { isStar, parseTypeAt, type KnownType, type Type } from './type';
 
 /**
  * The constants in scope while parsing, which is a plain map because scope here is simple:
@@ -39,6 +41,12 @@ import { columnOf, tokenize, type Token } from './tokens';
  * is recursive.
  */
 type Scope = Map<string, Definition>;
+
+/** A type name is in scope when some `@Name : *` declared it. */
+const knownIn =
+  (scope: Scope): KnownType =>
+  (name) =>
+    scope.get(name)?.sort === 'type';
 
 class Parser {
   /** Index into `lines` of the next line to read. */
@@ -118,7 +126,16 @@ class Parser {
       const below = this.lines[this.i];
       const indented = below && !below.blank && below.spaces > depth;
 
-      if (words[0]?.kind === 'eq') {
+      // `@Name :` is a definition, and so is `@Name` owning a body. A bare `@Name` with
+      // neither is only a sentence naming a constant.
+      if (words[0]?.kind === 'const' && (words[1]?.kind === 'colon' || indented)) {
+        flush();
+        out.push(this.defn(depth, line, words, indented ? below : undefined, scope));
+        continue;
+      }
+
+      const split = this.termLine(words, scope);
+      if (split !== undefined) {
         // A term is not prose: it joins no run, and it ends with its line.
         flush();
         if (indented) {
@@ -130,15 +147,7 @@ class Parser {
             below.spaces + 1,
           );
         }
-        const term = parseTerm(words.slice(1), words[0], scope);
-        out.push({ kind: 'term', term, delta: reachable(term, scope), line: line.no, endLine: line.no });
-        continue;
-      }
-
-      if (indented && words[0]?.kind === 'const' && words[1]?.kind === 'open') {
-        // `@Name(...)` with a body below it: a definition, not a mention of one.
-        flush();
-        out.push(this.defn(depth, line, words, below, scope));
+        out.push(this.term(words, split, scope, line.no));
         continue;
       }
 
@@ -156,16 +165,23 @@ class Parser {
   }
 
   /**
-   * A definition: the head `@Name(x, y)` already tokenised, and a body starting at `below`.
+   * A definition: the head already tokenised, and a body starting at `below` if it has one.
    *
-   * The body is parsed in the scope the head stands in, without the constant itself, which
-   * is what keeps a definition from being recursive. Exactly one term line in it is the
-   * right-hand side. A body with none still parses, and still reads as a description, but
-   * there is nothing for a call to unfold to, so the name never enters the scope.
+   * The body is parsed in the scope the head stands in, *without* the constant itself, which
+   * is what keeps a definition from being recursive. At most one term line in it is the
+   * right-hand side.
+   *
+   * What reaches Δ depends on what was written. A declared type and a term line make a
+   * descriptive definition; a declared type and no term line make an axiom; `: *` declares a
+   * base type; and no declared type at all makes an ill-formed definition that still reads
+   * as prose but is never in scope, so calling it is the same error as calling a name nobody
+   * wrote. A definition whose term does not have the type it declared stays in scope but is
+   * marked faulty, since a call to it has gone wrong in a way worth saying out loud.
    */
-  private defn(depth: number, head: Line, words: Token[], below: Line, scope: Scope): Block {
-    const { name, params } = this.head(words);
-    const children = this.body(depth, below, scope);
+  private defn(depth: number, head: Line, words: Token[], below: Line | undefined, scope: Scope): Block {
+    const name = words[0].value;
+    const declared = words[1]?.kind === 'colon' ? this.declaredType(words, scope) : undefined;
+    const children = below ? this.body(depth, below, scope) : [];
 
     const terms = children.filter((b): b is Extract<Block, { kind: 'term' }> => b.kind === 'term');
     if (terms.length > 1) {
@@ -178,11 +194,165 @@ class Parser {
         'Leave one term line in the body and move the others out, or into a quote inside it',
       );
     }
+    const line = terms[0];
 
-    const body = terms[0]?.term;
-    const delta = body ? reachable(body, scope) : {};
-    if (body) scope.set(name, { params, body });
-    return { kind: 'defn', name, params, children, body, delta, line: head.no, endLine: this.end };
+    if (declared && isStar(declared)) {
+      if (line) {
+        throw new ScrollError(
+          E.WRONG_SORT,
+          `"@${name}" is declared a type, and a type is not defined by a term`,
+          line.line,
+          1,
+          2,
+          'A type is declared by ": *" and nothing else; take the term line out',
+        );
+      }
+      scope.set(name, { sort: 'type' });
+    } else if (declared) {
+      // The definition declares the type of its body, so the line's term is checked against
+      // it rather than against a signature built from the params.
+      if (line) line.expect = declared;
+      // Checked here, before the name is in scope, because what it decides is whether
+      // anything after this may call the name at all. The block renders its own reason; this
+      // is only the flag that stops the constant being spent elsewhere.
+      const faulty = line && !check(line.params, line.term, line.delta, declared).ok;
+      scope.set(name, {
+        sort: 'term',
+        type: declared,
+        params: line?.params ?? [],
+        body: line?.term,
+        faulty: faulty ? true : undefined,
+      });
+    }
+
+    return {
+      kind: 'defn',
+      name,
+      declared,
+      params: line?.params ?? [],
+      children,
+      body: line?.term,
+      line: head.no,
+      endLine: below ? this.end : head.no,
+    };
+  }
+
+  /** The `: type` of a definition head, which has to be the whole rest of the line. */
+  private declaredType(words: Token[], scope: Scope): Type {
+    const { type, next } = parseTypeAt(words, 2, words[1], knownIn(scope));
+    const rest = words[next];
+    if (rest) {
+      throw new ScrollError(
+        E.BAD_DEFINITION,
+        `"${rest.value}" after the type of "@${words[0].value}", where the head ends`,
+        rest.line,
+        columnOf(rest),
+        rest.end + 1,
+        'A definition head is the name and its type; everything else goes in the body below it',
+      );
+    }
+    return type;
+  }
+
+  /**
+   * Where the `=` is, if this line is a term line at all.
+   *
+   * A line opening with `=` is one with no params. Otherwise it has to open with `iden :`,
+   * and the params have to parse all the way to an `=`.
+   *
+   * Only a failure that leaves the line looking like prose is swallowed: a type that will
+   * not parse, or a name nothing declared as one. A word followed by a colon is far too
+   * ordinary a thing to write — `Note: 2 + 2 = 4` is a sentence — for that to be an error.
+   * The cost is that a term line with a misspelt type renders as a sentence, which is at
+   * least visible. Anything else means the shape did match and the content is wrong, so the
+   * error stands rather than quietly turning a term into prose.
+   */
+  private termLine(words: Token[], scope: Scope): number | undefined {
+    if (words[0]?.kind === 'eq') return 0;
+    if (words[0]?.kind !== 'iden' || words[1]?.kind !== 'colon') return undefined;
+    try {
+      return this.params(words, scope).at;
+    } catch (e) {
+      const code = (e as { code?: string }).code;
+      if (code === E.BAD_TYPE || code === E.UNKNOWN_TYPE) return undefined;
+      throw e;
+    }
+  }
+
+  /** `iden : type` pairs up to the `=`, with the index of that `=`. */
+  private params(words: Token[], scope: Scope): { params: Param[]; at: number } {
+    const params: Param[] = [];
+    const known = knownIn(scope);
+    let i = 0;
+    for (;;) {
+      const name = words[i];
+      const colon = words[i + 1];
+      if (name?.kind !== 'iden' || colon?.kind !== 'colon') {
+        throw new ScrollError(
+          E.BAD_TYPE,
+          'A param is a name and the type written for it',
+          (name ?? colon ?? words[0]).line,
+          columnOf(name ?? colon ?? words[0]),
+          (name ?? colon ?? words[0]).end + 1,
+          'Write them as "f : Nat -> Nat, x : Nat = f x"',
+        );
+      }
+      const { type, next } = parseTypeAt(words, i + 2, colon, known);
+      if (params.some((p) => p.name === name.value)) {
+        throw new ScrollError(
+          E.DUPLICATE_PARAM,
+          `"${name.value}" is given a type twice on this line`,
+          name.line,
+          columnOf(name),
+          name.end + 1,
+        );
+      }
+      params.push({ name: name.value, type });
+      i = next;
+      if (words[i]?.kind === 'comma') {
+        i++;
+        continue;
+      }
+      if (words[i]?.kind !== 'eq') {
+        throw new ScrollError(
+          E.BAD_TYPE,
+          'A term line ends its params with an "="',
+          (words[i] ?? name).line,
+          columnOf(words[i] ?? name),
+          (words[i] ?? name).end + 1,
+          'Write them as "f : Nat -> Nat, x : Nat = f x"',
+        );
+      }
+      return { params, at: i };
+    }
+  }
+
+  /** A term line, `at` being the index of its `=`. */
+  private term(words: Token[], at: number, scope: Scope, no: number): Block {
+    const params = at === 0 ? [] : this.params(words, scope).params;
+    const term = parseTerm(words.slice(at + 1), words[at], scope);
+
+    // Nothing is inferred, so a free variable with no param to type it has no type at all.
+    for (const free of freeVars(term)) {
+      if (params.some((p) => p.name === free)) continue;
+      throw new ScrollError(
+        E.FREE_VARIABLE,
+        `"${free}" is free in this term and nothing on the line gives it a type`,
+        no,
+        columnOf(words[at]),
+        words[at].end + 1,
+        `Write its type in front of the "=", as in "${free} : Nat, ... = ..."`,
+      );
+    }
+
+    return {
+      kind: 'term',
+      term,
+      params,
+      delta: reachable(term, scope),
+      line: no,
+      endLine: no,
+    };
   }
 
   /**
@@ -198,11 +368,7 @@ class Parser {
     const above = this.lines[at];
     if (!above || above.spaces !== depth) return;
     const words = tokenize(above.text, above.no, above.spaces);
-    const shaped =
-      words[0]?.kind === 'const' &&
-      words[1]?.kind === 'open' &&
-      words[1].start === words[0].end &&
-      words[words.length - 1].kind === 'close';
+    const shaped = words[0]?.kind === 'const' && (words.length === 1 || words[1].kind === 'colon');
     if (!shaped) return;
     throw new ScrollError(
       E.BAD_DEFINITION,
@@ -212,44 +378,6 @@ class Parser {
       2,
       'A definition is its head and its body together, so take the blank line out',
     );
-  }
-
-  /** `@Name` and a bracketed list of parameter names, and nothing else on the line. */
-  private head(words: Token[]): { name: string; params: string[] } {
-    const [at, open] = words;
-    const params: string[] = [];
-    const bad = (t: Token, what: string) => {
-      throw new ScrollError(
-        E.BAD_DEFINITION,
-        `A definition head is a name and the names it takes, and ${what}`,
-        t.line,
-        columnOf(t),
-        t.end + 1,
-        `Write it as "@${at.value}(x, y)", or "@${at.value}()" if it takes nothing`,
-      );
-    };
-    if (open.start !== at.end) bad(open, 'the brackets have to touch the name');
-
-    let i = 2;
-    if (words[i]?.kind !== 'close') {
-      for (;;) {
-        const param = words[i];
-        if (!param) bad(words[words.length - 1], 'this one is never closed');
-        if (param.kind !== 'iden') bad(param, `"${param.value}" is not a name`);
-        if (params.includes(param.value)) bad(param, `it takes "${param.value}" twice`);
-        params.push(param.value);
-        i++;
-        if (words[i]?.kind === 'comma') {
-          i++;
-          continue;
-        }
-        break;
-      }
-    }
-    if (words[i]?.kind !== 'close') bad(words[i] ?? words[words.length - 1], 'this one is never closed');
-    const rest = words[i + 1];
-    if (rest) bad(rest, 'nothing else belongs on the line');
-    return { name: at.value, params };
   }
 
   /** The body one level below `depth`, starting at `first`. */

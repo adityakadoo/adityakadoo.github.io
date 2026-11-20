@@ -1,19 +1,33 @@
 /**
- * Names and terms, as TeX.
+ * Names, types, terms and derivations, as TeX.
  *
- * A name is set by what it looks like, which is the same rule in prose and in a term:
+ * A name is set by what it looks like:
  *
- *   \l_1       one character   an italic variable          l_1
- *   \lambda_1  a LaTeX command the symbol it stands for    \lambda_1
- *   \lamb_1    anything else   upright text                \text{lamb}_1
+ *   l_1       one character   an italic variable          l_1
+ *   lamb_1    anything else   upright text                \text{lamb}_1
  *
- * A single character is never looked up as a command, which is deliberate: `\P` is a command
- * in LaTeX, but a variable called `P` is far more likely than a pilcrow. Everything after the
- * first underscore is a subscript, set by the same three rules, so the `x_1` that reduction
- * invents when it has to rename a binder reads as the `x` it came from.
+ * A **face** is then laid over that without changing the shape: a constant is bold and a
+ * type is italic, so the three sorts of name in a judgement tell themselves apart at a
+ * glance while each still reads as the name it is.
+ *
+ * There is a third rule, and it applies in **prose only**: a `\name` whose base is a LaTeX
+ * command is set as the symbol that command stands for, so `\lambda` is λ. Nothing inside a
+ * term or a type is looked up that way. A `\name` in prose is a request for a symbol; a name
+ * in a term is a name somebody declared or bound, and it has to come back spelt as written.
+ * Without that split `@succ` is a bold ≻, which is nobody's idea of a successor.
+ *
+ * A single character is never looked up either way, which is deliberate: `\P` is a command in
+ * LaTeX, but a variable called `P` is far more likely than a pilcrow. Everything after the
+ * first underscore is a subscript, set by the same rules, so the `x_1` that reduction invents
+ * when it has to rename a binder reads as the `x` it came from.
  */
 import katex from 'katex';
-import { con, v, type Term } from './term';
+import type { Derived, Rule } from './check';
+import type { Param, Path, Term } from './term';
+import type { Type } from './type';
+
+/** Weight and slope over the three name rules. A type is italic, a constant bold. */
+export type Face = 'plain' | 'bold' | 'italic';
 
 const KNOWN = new Map<string, boolean>();
 
@@ -33,13 +47,15 @@ function isCommand(name: string): boolean {
 }
 
 /**
- * A name as TeX, by the three rules of the spec.
+ * A name as TeX.
  *
  * `bold` adds weight without changing the shape, so a constant is set exactly as the same
  * name would be as a variable, only bold — which is the weight `@name` already carries in
  * prose. It applies to the subscript too, because the subscript is part of the name.
+ *
+ * `lookup` is what separates a symbol from a name, and only prose passes it (see `texOfSymbol`).
  */
-export function texOfName(name: string, bold = false): string {
+export function texOfName(name: string, face: Face = 'plain', lookup = false): string {
   const cut = name.indexOf('_');
   const base = cut < 0 ? name : name.slice(0, cut);
   const sub = cut < 0 ? '' : name.slice(cut + 1);
@@ -47,52 +63,82 @@ export function texOfName(name: string, bold = false): string {
     base.length === 0
       ? '\\_'
       : base.length === 1
-        ? bold
+        ? face === 'bold'
           ? `\\boldsymbol{${base}}`
           : base
-        : isCommand(base)
-          ? bold
+        : lookup && isCommand(base)
+          ? face === 'bold'
             ? `\\boldsymbol{\\${base}}`
             : `\\${base}`
-          : bold
+          : face === 'bold'
             ? `\\textbf{${base}}`
-            : `\\text{${base}}`;
-  return sub === '' ? head : `${head}_{${texOfName(sub, bold)}}`;
+            : face === 'italic'
+              ? `\\textit{${base}}`
+              : `\\text{${base}}`;
+  return sub === '' ? head : `${head}_{${texOfName(sub, face, lookup)}}`;
+}
+
+/** A `\name` written in prose, which is the one place a name may name a symbol instead. */
+export const texOfSymbol = (name: string) => texOfName(name, 'plain', true);
+
+/**
+ * A type. Arrows group rightwards, so only a domain that is itself an arrow needs brackets.
+ * Every name in one is italic, which is what tells a type from a term beside it.
+ */
+export function texOfType(t: Type, right = false): string {
+  if (t.k === 'star') return '\\ast';
+  if (t.k === 'base') return texOfName(t.name, 'italic');
+  const s = `${texOfType(t.from, true)} \\to ${texOfType(t.to)}`;
+  return right ? `(${s})` : s;
+}
+
+/**
+ * How much of a term the derivation has settled, which is what decides how it is written.
+ *
+ * Both fields subtract something that has been said once already. A binder whose annotation
+ * is in Γ does not carry it any more, and a constant whose type is known is a name rather
+ * than a call waiting to be checked, so a nullary one drops its brackets. Writing either of
+ * them twice is the repetition the two columns exist to remove.
+ */
+export interface Display {
+  /** Binders whose annotation has moved into Γ, by path. */
+  bare: ReadonlySet<string>;
+  /** Constants whose type is settled. */
+  known: ReadonlySet<string>;
 }
 
 /**
  * A term, bracketed only where the reading would otherwise change. Application binds tighter
- * than a lambda and associates left, so `(\x x) y z` keeps one pair of brackets and `\x f x`
- * needs none.
+ * than a lambda and associates left, so `(\x : A x) y z` keeps one pair of brackets and
+ * `\x : A f x` needs none.
  *
  * @param prec 0 admits a lambda, 1 excludes it, 2 is an atom
+ * @param d what has been settled; everything is written in full without it
+ * @param path where this subterm sits, which is how `d.bare` names a binder
  */
-export function texOfTerm(t: Term, prec = 0): string {
+export function texOfTerm(t: Term, prec = 0, d?: Display, path: Path = []): string {
+  const down = (i: number) => [...path, i];
   switch (t.t) {
     case 'var':
       return texOfName(t.name);
     case 'lam': {
-      const s = `\\lambda ${texOfName(t.param)}.${texOfTerm(t.body, 0)}`;
+      const ann = d?.bare.has(path.join('.')) ? '' : `{:}${texOfType(t.type)}`;
+      const s = `\\lambda ${texOfName(t.param)}${ann}.${texOfTerm(t.body, 0, d, down(0))}`;
       return prec > 0 ? `(${s})` : s;
     }
     case 'const': {
-      // A call carries its own brackets, so it is already an atom and never needs more.
-      const args = t.args.map((a) => texOfTerm(a, 0)).join(',\\,');
-      return `${texOfName(t.name, true)}(${args})`;
+      const name = texOfName(t.name, 'bold');
+      // A settled constant of no arguments is a name, and a name takes no brackets. One
+      // with arguments keeps them, which also keeps it an atom needing none around it.
+      if (t.args.length === 0 && d?.known.has(t.name)) return name;
+      return `${name}(${t.args.map((a, i) => texOfTerm(a, 0, d, down(i))).join(',\\,')})`;
     }
     case 'app': {
-      const s = `${texOfTerm(t.fn, 1)}\\,${texOfTerm(t.arg, 2)}`;
+      const s = `${texOfTerm(t.fn, 1, d, down(0))}\\,${texOfTerm(t.arg, 2, d, down(1))}`;
       return prec > 1 ? `(${s})` : s;
     }
   }
 }
-
-/**
- * One line of a derivation. The first has a phantom `=` in front of it, so every line of the
- * block starts its term at the same place.
- */
-export const texOfStep = (t: Term, first: boolean) =>
-  `${first ? '\\phantom{{}={}}' : '{}={}'}${texOfTerm(t)}`;
 
 /**
  * A line of a derivation, as HTML.
@@ -103,17 +149,55 @@ export const texOfStep = (t: Term, first: boolean) =>
  * belongs to the block and each line is plain. Throwing here would lose the whole note, so
  * KaTeX is told never to.
  */
-export const renderStep = (t: Term, first: boolean) =>
-  katex.renderToString(texOfStep(t, first), { displayMode: false, output: 'html', throwOnError: false });
+const inline = (tex: string) =>
+  katex.renderToString(tex, { displayMode: false, output: 'html', throwOnError: false });
+
+/** The head of a definition: the constant and the type declared for it. */
+export const renderHead = (name: string, declared?: Type) =>
+  inline(texOfName(name, 'bold') + (declared ? ` : ${texOfType(declared)}` : ''));
 
 /** Inline maths for a `\name` in prose. */
-/** The head of a definition: the constant and the names it takes. */
-export const renderHead = (name: string, params: string[]) =>
-  katex.renderToString(texOfTerm(con(name, params.map(v))), {
-    displayMode: false,
-    output: 'html',
-    throwOnError: false,
-  });
+export const renderName = (name: string) => inline(texOfSymbol(name));
 
-export const renderName = (name: string) =>
-  katex.renderToString(texOfName(name), { displayMode: false, output: 'html', throwOnError: false });
+// -- derivations -----------------------------------------------------------------------------
+
+/** Γ, written out in full, because watching it grow is the point of showing the tree. */
+export const texOfCtx = (ctx: Param[]) =>
+  ctx.map((p) => `${texOfName(p.name)}{:}${texOfType(p.type)}`).join(',\\; ');
+
+/** `Γ ⊢ M : σ`, with the type left off while it is still unknown. */
+export const texOfJudgement = (ctx: Param[], term: Term, type?: Type) =>
+  `${texOfCtx(ctx)} \\vdash ${texOfTerm(term)}${type ? ` : ${texOfType(type)}` : ''}`;
+
+const RULE: Record<Rule, string> = { var: 'var', appl: 'appl', abst: 'abst', const: 'const' };
+
+/** The rule, in front of what it concluded, the way a reason is given before a claim. */
+const label = (rule: Rule) => `{\\scriptstyle(\\textit{${RULE[rule]}})}\\;\\;`;
+
+/** Γ as the term line declared it: the opening row, and the only one that writes Γ out. */
+/**
+ * What a line derived: the rule, and then the one thing it added.
+ *
+ * The rule comes first because it is the reason and the rest is the claim. Nothing here
+ * writes Γ out except the opening line, and nothing writes the whole term except the last,
+ * since the term is in the other column.
+ */
+export function texOfDerived(step: Derived, d: Display): string {
+  switch (step.k) {
+    case 'ctx':
+      return `${label('var')}${texOfCtx(step.ctx)}`;
+    case 'bind':
+      return `${label('var')}${texOfName(step.param.name)}{:}${texOfType(step.param.type)}`;
+    case 'typed':
+      return `${label(step.rule)}${texOfTerm(step.term, 0, d)}{:}${texOfType(step.type)}`;
+    case 'done':
+      return `${texOfTerm(step.term, 0, d)}{:}${texOfType(step.type)}`;
+  }
+}
+
+export const renderDerived = (step: Derived, d: Display) => inline(texOfDerived(step, d));
+export const renderTerm = (t: Term, d: Display) => inline(texOfTerm(t, 0, d));
+
+/** The judgement on its own, with its type left off: a goal nothing has justified. */
+export const renderJudgement = (ctx: Param[], term: Term, type?: Type) =>
+  inline(texOfJudgement(ctx, term, type));

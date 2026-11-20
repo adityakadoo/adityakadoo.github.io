@@ -93,10 +93,6 @@ const schemePrefs = site.schemes.map((scheme) => scheme.id);
       import { initDerivations } from '../components/derivation-player';
       initDerivations();
     </script>
-    <script>
-      import { initLambdaTerms } from '../components/lambda-terms';
-      initLambdaTerms();
-    </script>
     <script is:inline type="module">
       const nodes = document.querySelectorAll('pre.mermaid');
       if (nodes.length) {

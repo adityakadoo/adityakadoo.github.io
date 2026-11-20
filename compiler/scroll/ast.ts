@@ -19,7 +19,8 @@
  * Every node keeps the tokens it was written with, so the renderer can reproduce a line
  * exactly, spacing included.
  */
-import type { Delta, Term } from './term';
+import type { Delta, Param, Term } from './term';
+import type { Type } from './type';
 import type { Token } from './tokens';
 
 /** Where a node sits in the file, for diagnostics and for source mapping. */
@@ -61,30 +62,44 @@ export interface ListItem extends Span {
   children: Block[];
 }
 
-/** A line opening with `=`: a lambda term, and the start of a derivation. */
+/**
+ * A term line: the params that type its free variables, then `=`, then the term.
+ *
+ * This is the start of a derivation. The params are Γ at the root of it, which is why a
+ * term line has to declare every free variable in its term — there is nowhere else a type
+ * for one could come from.
+ */
 export interface TermBlock extends Span {
   kind: 'term';
   term: Term;
-  /** The constants the term can reach, so the page can go on reducing it. */
+  /** Γ at the root of the derivation. */
+  params: Param[];
+  /** The type the definition this line defines declared for itself, if it is in one. */
+  expect?: Type;
+  /** The constants the term can reach, so the page can check and reduce it. */
   delta: Delta;
 }
 
 /**
- * `@Name(x, y)` owning a body: a descriptive definition.
+ * `@Name : type`, with or without a body: a definition.
  *
- * The body is an ordinary section, so it holds the prose describing the constant. Exactly
- * one term line in it is the right-hand side; a body with none describes a constant that
- * nothing defines, which never reaches Δ and so cannot be called.
+ * With a body holding a term line it is **descriptive** — the line says what the constant
+ * is, and its params are what a call has to supply. With no term line it is **axiomatic**:
+ * the type is all that is said, the constant never unfolds, and being param-less it is
+ * nullary. With no type at all it is ill-formed and never reaches Δ.
+ *
+ * `@Nat : *` is the third case, declaring a base type rather than a term.
  */
 export interface DefnBlock extends Span {
   kind: 'defn';
   name: string;
-  params: string[];
+  /** Absent when the head carried no type, which is what keeps it out of Δ. */
+  declared?: Type;
+  /** From the term line in the body; empty for an axiom. */
+  params: Param[];
   children: Block[];
   /** The right-hand side, when the body held a term line. */
   body?: Term;
-  /** What the right-hand side can reach, which is what a call to this constant inherits. */
-  delta: Delta;
 }
 
 export type Block = LineBlock | HeadingBlock | QuoteBlock | ListBlock | TermBlock | DefnBlock;

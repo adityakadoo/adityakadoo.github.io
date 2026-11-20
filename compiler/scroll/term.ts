@@ -1,12 +1,15 @@
 /**
- * The untyped lambda calculus: the term grammar, and one beta step at a time.
+ * The simply typed lambda calculus: the term grammar, and one step at a time.
  *
- *   term : iden | "(" term ")" | term term | lambda term | "@" iden tuple
+ *   term : iden | "(" term ")" | term term | lambda typing term | const tuple
  *
  * Application associates to the left, so `f g x` is `(f g) x`, and a lambda's body is the
- * rest of its context, so `\x f x` is `λx.(f x)` and `(\x f) x` is the way to stop it.
- * A constant is always written with its brackets, `@F(a, b)` or `@True()`, which is what
+ * rest of its context, so `\x : A f x` is `λx:A.(f x)` and `(\x : A f) x` is the way to stop
+ * it. A constant is always written with its brackets, `@F(a, b)` or `@zero()`, which is what
  * makes it self-delimiting and therefore never in need of brackets around it.
+ *
+ * Every binder carries its type, because nothing here is inferred. `check.ts` is what reads
+ * those types; this module only carries them.
  *
  * Reduction is beta and delta together. A constant whose definition is in Δ is a redex like
  * any other: `@F(a, b)` steps to its right-hand side with the arguments put in for the
@@ -20,29 +23,51 @@
  */
 import { E, ScrollError } from './errors';
 import { columnOf, type Token } from './tokens';
+import { parseTypeAt, type KnownType, type Type } from './type';
 
 export type Term =
   | { t: 'var'; name: string }
-  | { t: 'lam'; param: string; body: Term }
+  | { t: 'lam'; param: string; type: Type; body: Term }
   | { t: 'app'; fn: Term; arg: Term }
   | { t: 'const'; name: string; args: Term[] };
 
 export const v = (name: string): Term => ({ t: 'var', name });
-export const lam = (param: string, body: Term): Term => ({ t: 'lam', param, body });
+export const lam = (param: string, type: Type, body: Term): Term => ({ t: 'lam', param, type, body });
 export const app = (fn: Term, arg: Term): Term => ({ t: 'app', fn, arg });
 export const con = (name: string, args: Term[]): Term => ({ t: 'const', name, args });
 
-/** What a constant stands for: its parameters, in order, and its right-hand side. */
-export interface Definition {
-  params: string[];
-  body: Term;
+/** A name with the type written for it: a param of a term line, or an entry of Γ. */
+export interface Param {
+  name: string;
+  type: Type;
 }
+
+/**
+ * What a constant stands for.
+ *
+ * A `type` definition is `@Nat : *`, which declares a base type and nothing else. A `term`
+ * definition has the type that was declared for it, the params its term line took, and that
+ * term — unless it has no term line, in which case it is an **axiom**: a constant of a
+ * declared type that nothing says the value of, so it never unfolds.
+ *
+ * The declared type is the type of the body, not of the constant as a function. A call
+ * supplies the params and has the declared type, which is why an axiom, having no params,
+ * is nullary and gets its arrows from its own type instead.
+ *
+ * `faulty` marks a definition whose term does not have the type its head declared. It stays
+ * in scope, because taking it out would report a call to it as a name nobody wrote, which is
+ * not what went wrong. Nothing may be built on it: a call to one has no type, and it never
+ * unfolds, so one bad definition cannot be quietly spent elsewhere.
+ */
+export type Definition =
+  | { sort: 'type' }
+  | { sort: 'term'; type: Type; params: Param[]; body?: Term; faulty?: true };
 
 /**
  * The constants in scope, by name. Plain JSON, because the browser needs it too.
  *
- * A definition whose body holds no term line is not in here at all: there is nothing for it
- * to unfold to, so a term that calls it has called something undefined.
+ * A definition with no type written on it is not in here at all: there is nothing to check
+ * a call to it against, so a term that calls it has called something undefined.
  */
 export type Delta = Record<string, Definition>;
 
@@ -72,7 +97,8 @@ export function reachable(t: Term, ctx: Context, into: Delta = {}): Delta {
       const def = ctx.get(t.name);
       if (def && !(t.name in into)) {
         into[t.name] = def;
-        reachable(def.body, ctx, into);
+        // An axiom has no body to reach any further through.
+        if (def.sort === 'term' && def.body) reachable(def.body, ctx, into);
       }
       return into;
     }
@@ -158,13 +184,17 @@ export function substMany(t: Term, into: Map<string, Term>): Term {
 
       // If the binder is free in anything going in, it would catch it. Move the binder aside.
       const captures = [...live2.values()].some((a) => occursFree(t.param, a));
-      if (!captures) return lam(t.param, substMany(t.body, live2));
+      if (!captures) return lam(t.param, t.type, substMany(t.body, live2));
 
       const taken = freeVars(t.body);
       for (const a of live2.values()) freeVars(a, taken);
       for (const x of live2.keys()) taken.add(x);
       const renamed = fresh(t.param, taken);
-      return lam(renamed, substMany(substMany(t.body, new Map([[t.param, v(renamed)]])), live2));
+      return lam(
+        renamed,
+        t.type,
+        substMany(substMany(t.body, new Map([[t.param, v(renamed)]])), live2),
+      );
     }
   }
 }
@@ -176,14 +206,16 @@ export const subst = (t: Term, x: string, arg: Term): Term => substMany(t, new M
  * One step, beta or delta, leftmost-outermost, or `undefined` when the term is in normal
  * form.
  *
- * Normal order is the strategy that reaches a normal form whenever one exists, so a reader
- * scrolling through a derivation sees it terminate in every case where it can. It reduces
- * under a lambda too, which is why `\x (\y y) x` takes a step rather than counting as done.
+ * Normal order is the strategy that reaches a normal form whenever one exists. In the simply
+ * typed calculus every well-typed term has one, so a derivation that type-checks is going to
+ * finish; the order still matters for which normal form the steps pass through. It reduces
+ * under a lambda too, which is why `\x : A (\y : A y) x` takes a step rather than counting
+ * as done.
  *
  * A constant is a redex on the same footing as an application of a lambda, so it unfolds
- * before anything inside its own arguments is touched. One whose definition is not in `delta`
- * — because the note only described it in prose — has nothing to unfold to and is left where
- * it is, exactly like a free variable.
+ * before anything inside its own arguments is touched. An **axiom** has no body, so it never
+ * unfolds and sits in a normal form exactly like a free variable — which is the whole point
+ * of declaring one.
  */
 export function reduceOnce(t: Term, delta: Delta = {}): Term | undefined {
   switch (t.t) {
@@ -191,7 +223,7 @@ export function reduceOnce(t: Term, delta: Delta = {}): Term | undefined {
       return undefined;
     case 'lam': {
       const body = reduceOnce(t.body, delta);
-      return body && lam(t.param, body);
+      return body && lam(t.param, t.type, body);
     }
     case 'app': {
       if (t.fn.t === 'lam') return subst(t.fn.body, t.fn.param, t.arg);
@@ -202,8 +234,10 @@ export function reduceOnce(t: Term, delta: Delta = {}): Term | undefined {
     }
     case 'const': {
       const def = delta[t.name];
-      if (def && def.params.length === t.args.length) {
-        return substMany(def.body, new Map(def.params.map((p, i) => [p, t.args[i]])));
+      // An ill-typed definition never unfolds, so nothing it would have put in the term can
+      // reach anywhere. It is inert on exactly the footing an axiom is.
+      if (def?.sort === 'term' && !def.faulty && def.body && def.params.length === t.args.length) {
+        return substMany(def.body, new Map(def.params.map((p, i) => [p.name, t.args[i]])));
       }
       for (let i = 0; i < t.args.length; i++) {
         const arg = reduceOnce(t.args[i], delta);
@@ -214,6 +248,83 @@ export function reduceOnce(t: Term, delta: Delta = {}): Term | undefined {
   }
 }
 
+/**
+ * A path to a subterm, as indices into the children a node has.
+ *
+ * The children are the premises the typing rules take, in the order they take them: a
+ * lambda has its body, an application has its function and then its argument, a call has
+ * its arguments. So a path through a `Deriv` and a path through the `Term` it is about are
+ * the same path, which is what lets the derivation point at the term it is derived from.
+ */
+export type Path = number[];
+
+const childOf = (t: Term, i: number): Term | undefined =>
+  t.t === 'lam' ? (i === 0 ? t.body : undefined)
+  : t.t === 'app' ? (i === 0 ? t.fn : i === 1 ? t.arg : undefined)
+  : t.t === 'const' ? t.args[i]
+  : undefined;
+
+const withChild = (t: Term, i: number, c: Term): Term =>
+  t.t === 'lam' ? lam(t.param, t.type, c)
+  : t.t === 'app' ? (i === 0 ? app(c, t.arg) : app(t.fn, c))
+  : t.t === 'const' ? con(t.name, t.args.map((a, j) => (j === i ? c : a)))
+  : t;
+
+/** The subterm a path leads to, or nothing if the term has changed shape under it. */
+export function at(t: Term, path: Path): Term | undefined {
+  let here: Term | undefined = t;
+  for (const i of path) {
+    if (!here) return undefined;
+    here = childOf(here, i);
+  }
+  return here;
+}
+
+/** The same term with the subterm at `path` replaced. Everything else is shared. */
+export function replaceAt(t: Term, path: Path, by: Term): Term {
+  if (path.length === 0) return by;
+  const [i, ...rest] = path;
+  const child = childOf(t, i);
+  return child ? withChild(t, i, replaceAt(child, rest, by)) : t;
+}
+
+/**
+ * Reduce to a normal form.
+ *
+ * In the simply typed calculus this terminates, which is what lets a term be reduced where
+ * it is written rather than a step at a time in the browser. Strong normalisation says a
+ * well-typed term stops; it says nothing about how long it takes or how large it gets on
+ * the way, so two bounds remain, and `cut` says whether one was hit.
+ */
+export function normalForm(
+  t: Term,
+  delta: Delta = {},
+  maxSteps = 500,
+  maxNodes = 20_000,
+): { term: Term; cut: boolean } {
+  let here = t;
+  for (let i = 0; i < maxSteps; i++) {
+    const next = reduceOnce(here, delta);
+    if (!next) return { term: here, cut: false };
+    // One step can square a term, so the size is checked before it is ever kept.
+    if (size(next) > maxNodes) return { term: here, cut: true };
+    here = next;
+  }
+  return { term: here, cut: true };
+}
+
+/** The same term with the subterm at `path` reduced as far as it goes. */
+export function normaliseAt(
+  t: Term,
+  path: Path,
+  delta: Delta,
+): { term: Term; cut: boolean } {
+  const here = at(t, path);
+  if (!here) return { term: t, cut: false };
+  const { term, cut } = normalForm(here, delta);
+  return { term: replaceAt(t, path, term), cut };
+}
+
 // -- the concrete syntax ---------------------------------------------------------------------
 
 /** Where a term ran out, for an error message: after the `=`, inside brackets, after a `\`. */
@@ -222,7 +333,7 @@ type Where = 'term' | 'brackets' | 'lambda' | 'argument';
 const EMPTY: Record<Where, [string, string]> = {
   term: ['A term line with no term on it', 'Write a term after the "=", as in "= \\x x"'],
   brackets: ['Nothing between the brackets', 'Write a term inside them, or delete them'],
-  lambda: ['A binder with nothing to bind over', 'Write the body after it, as in "\\x x"'],
+  lambda: ['A binder with nothing to bind over', 'Write the body after it, as in "\\x : Nat x"'],
   argument: ['An argument with nothing in it', 'Write a term in it, or take the comma out'],
 };
 
@@ -236,6 +347,12 @@ class TermParser {
     private readonly at: Token | undefined,
     private readonly ctx: Context | undefined,
   ) {}
+
+  /** A type name is in scope when some `@Name : *` declared it. Unchecked without a context. */
+  private get known(): KnownType | undefined {
+    const ctx = this.ctx;
+    return ctx && ((name: string) => ctx.get(name)?.sort === 'type');
+  }
 
   parse(): Term {
     const term = this.sequence('term', this.at ?? this.toks[0]);
@@ -266,7 +383,7 @@ class TermParser {
     return parts.reduce(app);
   }
 
-  /** That a call names something in scope, and takes as many arguments as it was given names. */
+  /** That a call names a term constant in scope, and takes as many arguments as it has params. */
   private check(at: Token, got: number) {
     if (!this.ctx) return;
     const def = this.ctx.get(at.value);
@@ -277,7 +394,17 @@ class TermParser {
         at.line,
         columnOf(at),
         at.end + 1,
-        `Define it above with "@${at.value}(...)" and a body holding its term, or spell the name as it was defined`,
+        `Define it above with "@${at.value} : <type>", or spell the name as it was defined`,
+      );
+    }
+    if (def.sort === 'type') {
+      throw new ScrollError(
+        E.WRONG_SORT,
+        `"@${at.value}" is a type, and a term is what belongs here`,
+        at.line,
+        columnOf(at),
+        at.end + 1,
+        `Use "${at.value}" after a ":" to give something that type`,
       );
     }
     const want = def.params.length;
@@ -288,7 +415,9 @@ class TermParser {
         at.line,
         columnOf(at),
         at.end + 1,
-        want === 0 ? `Call it as "@${at.value}()"` : `Call it as "@${at.value}(${def.params.join(', ')})"`,
+        want === 0
+          ? `Call it as "@${at.value}()"; an axiom takes nothing, and its arrows apply it instead`
+          : `Call it as "@${at.value}(${def.params.map((p) => p.name).join(', ')})"`,
       );
     }
   }
@@ -347,8 +476,21 @@ class TermParser {
       }
       case 'lambda': {
         this.i++;
+        const colon = this.toks[this.i];
+        if (colon?.kind !== 'colon') {
+          throw new ScrollError(
+            E.MISSING_TYPE,
+            `The binder "${t.value}" has no type on it`,
+            t.line,
+            columnOf(t),
+            t.end + 1,
+            `Write it as "\\${t.value} : Nat", since nothing in the language is inferred`,
+          );
+        }
+        const { type, next } = parseTypeAt(this.toks, this.i + 1, colon, this.known);
+        this.i = next;
         // A binder's body is everything left in its context, so it runs as far right as it can.
-        return lam(t.value, this.sequence('lambda', t));
+        return lam(t.value, type, this.sequence('lambda', t));
       }
       case 'const': {
         const open = this.toks[this.i + 1];
@@ -374,7 +516,7 @@ class TermParser {
           t.line,
           columnOf(t),
           t.end + 1,
-          'A term is made of names, brackets, application and "\\" binders, and nothing else',
+          'A term is made of names, brackets, application, "\\" binders and calls, and nothing else',
         );
     }
   }

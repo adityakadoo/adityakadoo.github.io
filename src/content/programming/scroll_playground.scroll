@@ -16,35 +16,38 @@ and a third makes three
 A blank line ends a run of lines, which is why this paragraph is not a fourth item of the list above it.
 
 Sigils
-  Four characters carry meaning inside a line, and each of them needs a name touching it.
+  Three characters carry meaning inside a line, and each of them needs a name touching it.
 
   \@name names a constant: @name
-  \:name sets it in italics: :name
   \#name underlines it: #name
   \\name is a binder in a term, and in prose it is the name set as mathematics: \n
 
   A constant is the same thing wherever it is written. In a term it is called, so it carries the brackets of its arguments; in prose it is only the name of one. Either way it is set bold, in a definition head and in a call as much as in a sentence. Nothing in the language sets a word in the monospace face.
 
-  A sigil with no name touching it is plain text, so a sentence can end in a colon like this one does: and a lone @ or # is just itself.
+  A sigil with no name touching it is plain text, so a lone @ or # is just itself.
 
-  A backslash before any character that cannot start a name writes that character literally. So \@, \:, \#, \( and \\ are ordinary text, which is how the four lines above were typed.
+  A backslash before any character that cannot start a name writes that character literally. So \@, \#, \(, \: and \\ are ordinary text, which is how the three lines above were typed.
 
-  Four more characters are structural rather than naming, because a term needs them: \( and \) bracket part of a term, a comma separates the arguments of a call, and a \= at the start of a line says the rest of the line is a term. In prose they are printed as themselves, so (brackets), a comma and a = need no escape.
+  Seven more characters are structural rather than naming, because a term and its types need them: \( and \) bracket part of either, a comma separates arguments and params, a \: opens a type, an arrow builds one, a \* is the type of a type, and a \= divides a term line from the params in front of it. In prose they are printed as themselves, so (brackets), a comma, a colon, an arrow -> and a = all need no escape.
 
-  Nothing else is a sigil. There is no emphasis character, no code fence and no link syntax, because structure otherwise never comes from the contents of a line.
+  There is no emphasis character. The colon used to be one and now opens a type instead.
 
   How a name is set
-    One rule covers every name, in a term and in prose alike, and what it does depends only on what the name looks like.
+    How a name is set depends only on what the name looks like.
 
-    one character is an italic variable, so \\l_1 is \l_1
-    a LaTeX command is the symbol it stands for, so \\lambda_1 is \lambda_1
-    anything else is upright text, so \\lamb_1 is \lamb_1
+    one character is an italic variable, so \l_1 is \l_1
+    anything else is upright text, so \lamb_1 is \lamb_1
 
-    A constant takes the same three rules and is then set bold, subscript and all, so it keeps the shape its name earns and only gains weight.
-
-    Everything after the first underscore is a subscript, set by the same three rules. That is not only for looks: when reduction has to rename a binder it counts up from the name it came from, so an \x that had to move out of the way becomes \x_1.
+    Everything after the first underscore is a subscript, set by the same rules. That is not only for looks: when reduction has to rename a binder it counts up from the name it came from, so an \x that had to move out of the way becomes \x_1.
 
     A single character is never looked up as a command. \P is a command in LaTeX, but a variable called \P is far more likely than a pilcrow.
+
+    A face is then laid over that rule without changing the shape. A constant is bold and a type is italic, so the three sorts of name in a judgement tell themselves apart while each still reads as the name it is.
+
+    Symbols in prose
+      There is a third rule, and it is the reason the \\ sigil exists: a name written \\like_this in prose, whose base is a command LaTeX knows, is set as the symbol that command stands for. So \lambda_1 is \lambda_1 and \epsilon is \epsilon.
+
+      That rule applies in prose and nowhere else. A name inside a term or a type is a name somebody declared or bound, and it comes back spelt the way it was written — which is why the constant @succ below is the word succ and not the ≻ that \\succ would give in a sentence. Asking for a symbol and using a name are two different things, and the sigil is what tells them apart.
 
 Structure comes from indentation
   A body is whatever is indented two spaces below a line, starting on the very next line.
@@ -85,84 +88,119 @@ Structure comes from indentation
 
     Indentation is two spaces per level. A tab, an odd number of spaces, or a jump of more than one level at once is an error, and so is a term that does not parse. Nothing else can be one, because every other character is either a sigil with a name touching it or plain text.
 
-Terms
-  A line opening with \= is a term of the untyped lambda calculus rather than prose.
+Types and terms
+  Nothing anywhere is inferred. Every binder, every free variable and every constant carries the type written for it, which is why a term line below begins by giving its free variables types.
 
-  = (\x x) y
+  A type is a declared name, an arrow between two types, or a \*. A declaration of \* declares a type and nothing else, which is where every type on this page starts.
 
-  A term is names, brackets, application and binders, and nothing else. A space between two names is application, which associates to the left, so three names in a row apply the first to the second and the result to the third. A binder's body is the rest of its context, running as far right as it can, so bracketing is the only way to stop it.
+  @Nat : *
+    The natural numbers, declared and left at that. Nothing in the language says what one is; a base type is a name, and that is all a type needs to be.
 
-  = (\x \y x y) (\z z)
+  @zero : Nat
 
-  A term is not prose. It joins no run, so it never becomes a list item, and it ends with its line, so nothing indented under it can be its body.
+  @succ : Nat -> Nat
+    One more than its argument.
 
-  Beta reduction
-    A term renders as the block of mathematics above, and scrolling with the pointer over that block reduces it one step at a time. Each step appears on a new line beginning with an \=, the way a derivation is written by hand. Scrolling back up takes the last step off again, and once the term is in normal form the block lets the scroll through and the page carries on as usual.
+  @two : Nat
+    Two, which is one more than one more than none.
 
-    = (\f \x f (f x)) (\g \y g (g y)) h z
+    = @succ() (@succ() @zero())
 
-    Reduction is leftmost-outermost, which is the order that reaches a normal form whenever the term has one. It reduces under a binder too, so what it stops at really is a normal form and not merely a value.
+  @twice : Nat
+    A function applied to an argument, and then to that.
 
-    = \x (\y y) x
+    f : Nat -> Nat, x : Nat = f (f x)
 
-    Substitution renames a binder that would otherwise capture a free name. The \y below is free when it goes in, so the binder it lands under steps aside and becomes \y_1.
+  Everything below is written with those five in scope, which is the scope rule at work: a definition is visible to what follows it and to everything nested inside that. Had they been declared inside one of the sections below, the others could not have used them.
 
-    = (\x \y x) y
+  Reading a type
+    Arrows group to the right, so \Nat -> \Nat -> \Nat is a function taking a \Nat and giving back another function. Brackets group and do nothing else, so \(\Nat -> \Nat) -> \Nat is the other reading: a function whose own argument is a function.
 
-    Not every term has a normal form. This one reduces to itself, so it can be scrolled forever and nothing about it changes.
+    A name nothing declares is not a type, so a misspelt one is caught rather than quietly believed. A \* is only ever a whole type, never part of an arrow.
 
-    = (\x x x) (\x x x)
+  Definitions
+    A name with a type after it defines a constant. What else is written decides which of three kinds it is.
 
-    Others neither terminate nor stay still. Church three cubed is three to the twenty-seventh, so the term below grows without bound, and the block gives up once a single term is too large to typeset rather than taking the page down with it.
+    A descriptive definition says what the constant is. Its body holds the prose describing it and exactly one term line, and that term line is the right-hand side. @two and @twice above are both descriptive.
 
-    = (\f \x f (f (f x))) (\f \x f (f (f x))) (\f \x f (f (f x)))
+    An axiomatic definition says only the type. There is no term line, so nothing says what the constant is and it never unfolds, which is the point of declaring one. @zero and @succ are both axioms.
 
-Definitions
-  A name with brackets after it, owning a body, defines a constant.
+    A declaration of \* is the third kind, and it declares a type rather than a term, as @Nat does.
 
-  @Twice(f)
-    Does :f twice over, whatever :f turns out to be.
+    Params and arity
+      A descriptive definition takes its params from its term line rather than from its head, and the type in its head is the type of the body rather than of the constant as a function. So @twice, whose term line is
 
-    = \x f (f x)
+      f : Nat -> Nat, x : Nat = f (f x)
 
-  The head takes names and nothing else, and the body holds the prose describing the constant along with exactly one term line. That term line is what the constant stands for.
+      is called with two arguments and has type \Nat rather than \(\Nat -> \Nat) -> \Nat -> \Nat.
 
-  A constant is called in a term by writing \@ and its name with its arguments in brackets, and the arguments may be any terms.
+      = @twice(@succ(), @zero())
 
-  = @Twice(\y y) z
+      An axiom has no term line and therefore no params, so it is always called with none, and its arrows are what apply it. That is why @succ is written @succ() and then given its argument by juxtaposition.
 
-  A call is a redex like any other. Scrolling unfolds it in the same leftmost-outermost order beta reduction uses, so a constant is replaced by its term, with the arguments put in for the names all at once, before anything inside those arguments is touched.
+      = @succ() @two()
 
-  A call is self-delimiting, which is why it never needs brackets around it even when it is applied to something.
+    What is in scope
+      A definition is visible to everything after it in the scope it was written in, and to everything nested inside that. It is not visible before itself, which is what rules recursion out, and what a body defines stays in that body.
 
-  What is in scope
-    A definition is visible to everything after it in the scope it was written in, and to everything nested inside that. It is not visible before itself, which is what rules recursion out, and what a body defines stays in that body.
+      Calling a name that nothing in scope defines is an error, and so is giving a call the wrong number of arguments. Both are errors only in a term line; prose may mention @Anything at all, because prose only ever mentions it.
 
-    Calling a name that nothing in scope defines is an error, and so is giving a call the wrong number of arguments. Both are errors only in a term line; prose may mention @Anything at all, because prose only ever mentions it.
+      A definition with no type written on it is ill-formed. It still reads, but there is nothing to check a call against, so the name never enters scope.
 
-    A definition whose body holds no term line describes a constant that nothing defines. It reads perfectly well, but there is nothing for a call to unfold to, so the name never enters scope and calling it is the same error as calling a name that was never written.
+  Terms
+    A term line is the types of its free variables, then a \=, then a term of the simply typed lambda calculus.
 
-  Church numerals
-    @Zero()
-      Applies the step no times at all.
+    f : Nat -> Nat, x : Nat = f (f x)
 
-      = \f \x x
+    Every free variable has to appear in those params, because there is nowhere else a type for one could come from. A term is names, brackets, application, binders and calls, and nothing else. A space between two names is application, which associates to the left. A binder's body is the rest of its term, running as far right as it can, so bracketing is the only way to stop it.
 
-    @Succ(n)
-      One more application of \f than \n has.
+    = \f : Nat -> Nat \x : Nat f (f x)
 
-      = \f \x f (n f x)
+    A binder carries the type of the name it binds, and that type is greedy too, so the body starts where the type stops.
 
-    @Plus(m, n)
-      Carries on applying the step from where \m left off.
+    A term is not prose. It joins no run, so it never becomes a list item, and it ends with its line, so nothing indented under it can be its body.
 
-      = \f \x m f (n f x)
+    Typing and reduction
+      A term block is worked out when the page is built, and nothing in it moves afterwards. It is two columns: the term on the left, and on the right the one thing each line derives about it.
 
-    One and one, which the scroll runs out to two.
+      = \x : Nat @twice(@succ(), x)
 
-    = @Plus(@Succ(@Zero()), @Succ(@Zero()))
+      The two columns are a pair. Each line's term is what the term became because of that line's reason, so a line reads across as "the term is now this, because that", and the column of terms reads down as the term being taken apart and put back together. Nothing repeats the context and nothing repeats a type, because everything is said once.
+
+      Three kinds of reason move the term along. A binder hands its annotation to the context, so the term below has lost it. A constant gets its type, so a call of no arguments drops its brackets, being a name by then. A call that has a body is replaced by what it reduces to. Between them they take the term from what was written to its normal form, which is why there is no separate reduction underneath.
+
+      Typing a call and contracting it are one event, so they are one line: the reason names the call it settled, and the term beside it is what that call became.
+
+      = \f : Nat -> Nat \x : Nat f (f x)
+
+      A variable gets no line at all. Its type came from the context, and the context was stated — by the opening line, or by the binder that put it there — so a line for it would say something the reader has already been told. A constant met a second time goes the same way, unless it unfolds and so moves the term.
+
+      The walk is leftmost, so the lines read in the order the term reads, and a subterm is settled only once its own parts are. The last line carries the whole term and its type at once, so nothing stands beside it.
+
+      Where the term itself is the call being settled, there is one line more. A reason is about the subterm its rule was applied to, so that one speaks of the term before it contracted — and since reducing a term does not change its type, the normal form can be put under that type with no rule beside it. Either way the block ends on what the term now is, under the type it has.
+
+      f : Nat -> Nat, x : Nat = f (f x)
+
+      A term with free variables opens with the context its params declared. That is the only place the context is written out in full. A closed term opens with nothing, just itself as it was written.
+
+      = @twice(@succ(), @zero())
+
+      The reduction can be worked out in advance because it is bound to finish — in the simply typed calculus there is no way left to write one that runs forever, which is exactly what types bought.
+
+      = @twice(@succ(), @succ())
+
+      A term that does not type is not reduced at all. There is no derivation to show for one either, since a step resting on a subterm with no type proves nothing, so the block falls back to the goal it set out to prove, written out in full, and the reason it could not. A type error is the one thing that is not a compile error: it leaves a perfectly good note, and a note is written before it is correct, so it is reported in the block rather than in place of the page.
+
+      A definition is checked before its name is in scope, so a type error there stops the constant being spent anywhere else. #broken below declares Nat and is defined by a function, so neither its own term line nor any call to it has a type, and it never unfolds.
+
+      @broken : Nat
+        A constant that does not have the type it claims, left here on purpose.
+
+        x : Nat = \y : Nat x
+
+      = @broken(@zero())
 
 Mathematics in prose
   Let \alpha be the learning rate and \n the number of steps, so that after \n updates the error is on the order of \epsilon.
 
-  That is the same \\ sigil a binder uses. In prose there is no term around it, so it is simply the name, set by the three rules under #Sigils above.
+  That is the same \\ sigil a binder uses. In prose there is no term around it, so it is simply the name, set by the rules under #Sigils above — and prose is the one place where a name LaTeX knows comes back as the symbol.
