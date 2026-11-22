@@ -8,7 +8,19 @@ const toks = (line: string) => tokenize(line, 1).map((t) => `${t.kind}:${t.value
 // ---- sigils -----------------------------------------------------------------------------
 
 test('each sigil needs an identifier directly after it', () => {
-  assert.deepEqual(toks('@Con #under \\n'), ['const:Con', 'underline:under', 'lambda:n']);
+  assert.deepEqual(toks('@Con #under \\n &X'), [
+    'const:Con',
+    'underline:under',
+    'lambda:n',
+    'all:X',
+  ]);
+});
+
+test('an ampersand is a sigil, and a lone one is plain text like any other', () => {
+  assert.deepEqual(toks('&X : *'), ['all:X', 'colon::', 'star:*']);
+  assert.deepEqual(toks('a & b'), ['iden:a', 'text:&', 'iden:b']);
+  // Escaped, so a note can write one and mean it.
+  assert.deepEqual(toks('\\&X'), ['text:&', 'iden:X']);
 });
 
 test('a sigil with no identifier after it is plain text', () => {

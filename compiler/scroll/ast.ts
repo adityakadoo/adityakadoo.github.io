@@ -74,6 +74,8 @@ export interface TermBlock extends Span {
   term: Term;
   /** Γ at the root of the derivation. */
   params: Param[];
+  /** The type variables the params opened, which the definition's head may also use. */
+  types: ReadonlySet<string>;
   /** The type the definition this line defines declared for itself, if it is in one. */
   expect?: Type;
   /** The constants the term can reach, so the page can check and reduce it. */

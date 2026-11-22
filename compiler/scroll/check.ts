@@ -28,7 +28,7 @@
  */
 
 import { at, normaliseAt, type Delta, type Param, type Path, type Term } from './term';
-import { sameType, showType, type Type } from './type';
+import { isStar, sameType, showType, substType, substTypes, STAR, type Type } from './type';
 
 export type Rule = 'var' | 'appl' | 'abst' | 'const';
 
@@ -72,8 +72,8 @@ export type Derived =
   | { k: 'ctx'; ctx: Param[] }
   /** A binder opened: its name entering Γ, which is where its annotation went. */
   | { k: 'bind'; param: Param }
-  /** A subterm settled: the rule, the subterm as it stood, and the type it got. */
-  | { k: 'typed'; rule: Rule; term: Term; type: Type }
+  /** A subterm settled: the rule, the subterm as it stood, where it stood, and its type. */
+  | { k: 'typed'; rule: Rule; term: Term; path: Path; type: Type }
   /** The term in normal form, under the type it kept. No rule, because reduction is none. */
   | { k: 'done'; term: Term; type: Type };
 
@@ -154,7 +154,9 @@ export function trace(d: Deriv, delta: Delta): Trace {
     }
     node.premises.forEach((p, i) => visit(p, [...path, i], false));
 
-    if (node.term.t === 'var') return;
+    // Neither says anything a line could carry: a variable's type came from Γ, and a type
+    // is not a term and has none.
+    if (node.term.t === 'var' || node.term.t === 'type') return;
     const repeat = node.term.t === 'const' && known.has(node.term.name);
     if (node.term.t === 'const') known.add(node.term.name);
 
@@ -165,7 +167,9 @@ export function trace(d: Deriv, delta: Delta): Trace {
     // Unfolding brings in constants the derivation never walked over. They arrive settled,
     // having been checked where they were defined, so they are written as names from here.
     for (const name of constsIn(at(done.term, path))) known.add(name);
-    const step: Derived = { k: 'typed', rule: node.rule, term: shown, type: node.type };
+    // The path comes along because the subterm is written against what has been settled,
+    // and what has been settled is named by where it is in the whole term.
+    const step: Derived = { k: 'typed', rule: node.rule, term: shown, path, type: node.type };
 
     // Typing a subterm and contracting it are one event, so they are one line: the reason
     // names the call it settled, and the term beside it is what that call became.
@@ -204,6 +208,11 @@ export function check(ctx: Param[], term: Term, delta: Delta, expect?: Type): Ch
     if (e instanceof Stuck) return { ok: false, fault: e.fault };
     throw e;
   }
+  // A type is allowed to stand inside a term, as the argument a `Π` is waiting for, but
+  // not to be the whole of one: `*` is its sort, and a term line is for terms.
+  if (isStar(deriv.type)) {
+    return { ok: false, fault: { message: 'this is a type, where a term belongs', ctx, term } };
+  }
   if (expect && !sameType(deriv.type, expect)) {
     return {
       ok: false,
@@ -223,30 +232,64 @@ function infer(ctx: Param[], term: Term, delta: Delta): Deriv {
     case 'var': {
       const type = lookup(ctx, term.name);
       if (!type) stuck(ctx, term, `"${term.name}" has no type in this context`);
+      if (isStar(type!)) {
+        stuck(ctx, term, `"${term.name}" is a type, and a term is what belongs here`);
+      }
       return { rule: 'var', ctx, term, type: type!, premises: [] };
     }
 
+    // A type is not a term and has no type: `*` is its sort, and a sort is not something
+    // anything here has. It stands in a term only as what a `Π` is waiting for, so (appl)
+    // reads it where it stands rather than asking for its type.
+    case 'type':
+      return { rule: 'var', ctx, term, type: STAR, premises: [] };
+
     case 'lam': {
-      // Γ, x:σ — appended, so it shadows an earlier x and reads left to right.
+      // Γ, x:σ — appended, so it shadows an earlier x and reads left to right. A binder
+      // annotated `*` puts a type variable there instead, which is the whole difference.
       const inner = [...ctx, { name: term.param, type: term.type }];
       const body = infer(inner, term.body, delta);
       return {
         rule: 'abst',
         ctx,
         term,
-        type: { k: 'arrow', from: term.type, to: body.type },
+        type: isStar(term.type)
+          ? { k: 'all', param: term.param, body: body.type }
+          : { k: 'arrow', from: term.type, to: body.type },
         premises: [body],
       };
     }
 
     case 'app': {
       const fn = infer(ctx, term.fn, delta);
-      if (fn.type.k !== 'arrow') {
-        stuck(
+
+      // Over a type: what is applied has to be a `Π`, and what it is applied to has to be a
+      // type. Instantiating is substituting, and the result is the body with it put in.
+      if (term.arg.t === 'type') {
+        if (fn.type.k !== 'all') {
+          stuck(
+            ctx,
+            term.fn,
+            `this has type ${showType(fn.type)}, which is not a "&" over a type, so a type cannot be put in it`,
+          );
+        }
+        const over = fn.type as Extract<Type, { k: 'all' }>;
+        const arg = infer(ctx, term.arg, delta);
+        return {
+          rule: 'appl',
           ctx,
-          term.fn,
-          `this has type ${showType(fn.type)}, which is not a function, so it cannot be applied`,
-        );
+          term,
+          type: substType(over.body, over.param, term.arg.type),
+          premises: [fn, arg],
+        };
+      }
+
+      if (fn.type.k !== 'arrow') {
+        const why =
+          fn.type.k === 'all'
+            ? `this has type ${showType(fn.type)}, which wants a type before it wants a term`
+            : `this has type ${showType(fn.type)}, which is not a function, so it cannot be applied`;
+        stuck(ctx, term.fn, why);
       }
       const arrow = fn.type as Extract<Type, { k: 'arrow' }>;
       const arg = infer(ctx, term.arg, delta);
@@ -273,19 +316,26 @@ function infer(ctx: Param[], term: Term, delta: Delta): Deriv {
         stuck(ctx, term, `"@${term.name}" does not have the type it declares, so it has none here`);
       }
       const premises: Deriv[] = [];
+      // A param annotated `*` takes a type, and every param after it — and the declared
+      // type itself — may be written in terms of it. So what is put in is carried along,
+      // and each argument is checked against the param as the ones before it left it.
+      const put = new Map<string, Type>();
       for (let i = 0; i < term.args.length; i++) {
-        const got = infer(ctx, term.args[i], delta);
-        const want = d.params[i].type;
+        const arg = term.args[i];
+        const got = infer(ctx, arg, delta);
+        const param = d.params[i];
+        const want = substTypes(param.type, put);
         if (!sameType(got.type, want)) {
           stuck(
             ctx,
-            term.args[i],
-            `this has type ${showType(got.type)}, where "${d.params[i].name}" of "@${term.name}" is ${showType(want)}`,
+            arg,
+            `this has type ${showType(got.type)}, where "${param.name}" of "@${term.name}" is ${showType(want)}`,
           );
         }
+        if (arg.t === 'type') put.set(param.name, arg.type);
         premises.push(got);
       }
-      return { rule: 'const', ctx, term, type: d.type, premises };
+      return { rule: 'const', ctx, term, type: substTypes(d.type, put), premises };
     }
   }
 }

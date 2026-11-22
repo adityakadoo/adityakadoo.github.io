@@ -5,7 +5,7 @@ import { check, lookup, trace, type Deriv } from '../scroll/check';
 import { parseScroll } from '../scroll/parse';
 import { reduceOnce } from '../scroll/term';
 import { texOfDerived, texOfTerm } from '../scroll/tex';
-import { arrow, base, showType } from '../scroll/type';
+import { all, arrow, base, sameType, showType } from '../scroll/type';
 
 const N = base('Nat');
 const PRE =
@@ -296,4 +296,75 @@ test('a constant arriving from an unfolding is settled, having been checked wher
   // `zero` is never walked over here: it comes in when `two` unfolds. It is still a name.
   const lines = written('= @twice(@succ(), @two())\n');
   assert.ok(!lines[lines.length - 1].includes('zero}()'), lines[lines.length - 1]);
+});
+
+// ---- the second order ---------------------------------------------------------------------
+
+const ID = '@id : &X : * X -> X\n  = \\X : * \\x : X x\n\n';
+
+test('a binder annotated "*" abstracts over a type, and (abst) gives it a Pi', () => {
+  assert.equal(typed('= \\X : * \\x : X x\n'), '&X : * X -> X');
+  // The same four rules as before: a type binder is an abstraction like any other.
+  assert.deepEqual(rules(treeOf('= \\X : * \\x : X x\n')), ['abst', 'abst', 'var']);
+});
+
+test('(appl) over a type instantiates the Pi it is applied to', () => {
+  assert.equal(typed(`${ID}= @id() Nat\n`), 'Nat -> Nat');
+  assert.equal(typed(`${ID}= @id() Nat @zero()\n`), 'Nat');
+  // Impredicative: a Pi may be instantiated at a Pi, itself included.
+  assert.equal(typed(`${ID}= @id() (&X : * X -> X) @id()\n`), '&X : * X -> X');
+});
+
+test('a Pi wants a type and an arrow wants a term, and neither takes the other', () => {
+  assert.equal(
+    typed(`${ID}= @id() @zero()\n`),
+    'fault: this has type &X : * X -> X, which wants a type before it wants a term',
+  );
+  assert.equal(
+    typed('x : Nat = @succ() Nat\n'),
+    'fault: this has type Nat -> Nat, which is not a "&" over a type, so a type cannot be put in it',
+  );
+});
+
+test('a "&" over a term is the arrow it was always a way of writing', () => {
+  assert.equal(typed('f : &x : Nat B, y : Nat = f y\n'), 'B');
+  // Which is to say the two parse to one type, binder and all.
+  assert.ok(sameType(lastTerm(PRE + 'f : &x : Nat B = f\n').params[0].type, arrow(N, base('B'))));
+});
+
+test('a Pi is equal up to the name it binds', () => {
+  // Declared with one name, defined with another, and the comparison still goes through.
+  assert.equal(typed('@id : &Y : * Y -> Y\n  = \\X : * \\x : X x\n'), '&X : * X -> X');
+  assert.ok(sameType(all('X', arrow(base('X'), base('X'))), all('Y', arrow(base('Y'), base('Y')))));
+});
+
+test('a param annotated "*" opens a type variable, for the params after it and the term', () => {
+  assert.equal(typed('X : *, x : X = x\n'), 'X');
+  // A constant can take one too, and what is put in reaches its declared type.
+  const AP = '@ap : Y\n  X : *, Y : *, f : X -> Y, x : X = f x\n\n';
+  assert.equal(typed(`${AP}= @ap(Nat, Nat, @succ(), @zero())\n`), 'Nat');
+  assert.equal(typed(`${AP}g : Nat -> B, n : Nat = @ap(Nat, B, g, n)\n`), 'B');
+  assert.equal(
+    typed(`${AP}= @ap(@zero(), Nat, @succ(), @zero())\n`),
+    'fault: this has type Nat, where "X" of "@ap" is *',
+  );
+});
+
+test('a type may stand inside a term but not be the whole of one', () => {
+  assert.equal(typed('X : *, x : X = X\n'), 'fault: this is a type, where a term belongs');
+  assert.equal(typed('= Nat\n'), 'fault: this is a type, where a term belongs');
+});
+
+test('instantiating substitutes into the annotations the body carries', () => {
+  const b = lastTerm(PRE + '= (\\X : * \\x : X x) Nat\n');
+  const { steps } = { steps: [b.term, reduceOnce(b.term, b.delta)!] };
+  assert.equal(texOfTerm(steps[1]), '\\lambda x{:}\\textit{Nat}.x');
+});
+
+test('a binder that would catch a type going in is moved aside first', () => {
+  // Instantiating the outer binder at `X` would otherwise let the inner one capture it.
+  const b = lastTerm(`${PRE}X : * = (\\Y : * \\X : * \\f : Y -> X f) X\n`);
+  const once = reduceOnce(b.term, b.delta)!;
+  // The inner binder was `X` too, and `X` is what went in, so it stood aside as `X_1`.
+  assert.equal(texOfTerm(once), '\\lambda X_{1}{:}\\mathord{\\ast}.\\lambda f{:}X \\to X_{1}.f');
 });

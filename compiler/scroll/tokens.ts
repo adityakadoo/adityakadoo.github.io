@@ -1,11 +1,12 @@
 /**
  * The lexer: one line of text in, a flat list of tokens out.
  *
- * Three sigils carry meaning inside a line, and nothing else does:
+ * Four sigils carry meaning inside a line, and nothing else does:
  *
  *   @name   const       a constant; in a term it is called, in prose it is set bold
  *   #name   underline   underlined
  *   \name   lambda      a binder in a term; in prose, the name set as mathematics
+ *   &name   all         a binder in a type, abstracting over a type or over a term
  *
  * A sigil is only a sigil when an identifier follows it immediately, so `# hash` and a lone
  * `@` are plain text and a sentence can end in a colon. `\` followed by anything that cannot
@@ -30,6 +31,7 @@ export type TokenKind =
   | 'const'
   | 'underline'
   | 'lambda'
+  | 'all'
   | 'iden'
   | 'text'
   | 'open'
@@ -62,6 +64,7 @@ const SIGIL: Record<string, TokenKind> = {
   '@': 'const',
   '#': 'underline',
   '\\': 'lambda',
+  '&': 'all',
 };
 
 const STRUCTURAL: Record<string, TokenKind> = {

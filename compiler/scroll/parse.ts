@@ -31,7 +31,7 @@ import { E, ScrollError } from './errors';
 import { INDENT, splitLines, type Line } from './lines';
 import { freeVars, parseTerm, reachable, type Definition, type Param } from './term';
 import { columnOf, tokenize, type Token } from './tokens';
-import { isStar, parseTypeAt, type KnownType, type Type } from './type';
+import { isStar, parseTypeAt, withBound, type KnownType, type Type } from './type';
 
 /**
  * The constants in scope while parsing, which is a plain map because scope here is simple:
@@ -180,7 +180,6 @@ class Parser {
    */
   private defn(depth: number, head: Line, words: Token[], below: Line | undefined, scope: Scope): Block {
     const name = words[0].value;
-    const declared = words[1]?.kind === 'colon' ? this.declaredType(words, scope) : undefined;
     const children = below ? this.body(depth, below, scope) : [];
 
     const terms = children.filter((b): b is Extract<Block, { kind: 'term' }> => b.kind === 'term');
@@ -195,6 +194,12 @@ class Parser {
       );
     }
     const line = terms[0];
+    // The head is read after the body, late enough to see the type variables the term line
+    // opened. A descriptive definition already takes its params from its term line and
+    // declares the type of its body rather than of itself, so the head was already about
+    // what is written below it; this is the same dependency, carried one step further.
+    const declared =
+      words[1]?.kind === 'colon' ? this.declaredType(words, scope, line?.types) : undefined;
 
     if (declared && isStar(declared)) {
       if (line) {
@@ -238,8 +243,9 @@ class Parser {
   }
 
   /** The `: type` of a definition head, which has to be the whole rest of the line. */
-  private declaredType(words: Token[], scope: Scope): Type {
-    const { type, next } = parseTypeAt(words, 2, words[1], knownIn(scope));
+  private declaredType(words: Token[], scope: Scope, opened?: ReadonlySet<string>): Type {
+    const known = withBound(knownIn(scope), opened ?? new Set())!;
+    const { type, next } = parseTypeAt(words, 2, words[1], known);
     const rest = words[next];
     if (rest) {
       throw new ScrollError(
@@ -279,10 +285,17 @@ class Parser {
     }
   }
 
-  /** `iden : type` pairs up to the `=`, with the index of that `=`. */
-  private params(words: Token[], scope: Scope): { params: Param[]; at: number } {
+  /**
+   * `iden : type` pairs up to the `=`, with the index of that `=`.
+   *
+   * A param annotated `*` opens a **type** variable rather than typing a term one, which is
+   * how a term line says what it is polymorphic in. It is in scope for the params after it
+   * and for the term, so `X : *, x : X = x` reads left to right like everything else.
+   */
+  private params(words: Token[], scope: Scope): { params: Param[]; types: Set<string>; at: number } {
     const params: Param[] = [];
-    const known = knownIn(scope);
+    const types = new Set<string>();
+    const known = withBound(knownIn(scope), types)!;
     let i = 0;
     for (;;) {
       const name = words[i];
@@ -308,6 +321,7 @@ class Parser {
         );
       }
       params.push({ name: name.value, type });
+      if (isStar(type)) types.add(name.value);
       i = next;
       if (words[i]?.kind === 'comma') {
         i++;
@@ -323,14 +337,15 @@ class Parser {
           'Write them as "f : Nat -> Nat, x : Nat = f x"',
         );
       }
-      return { params, at: i };
+      return { params, types, at: i };
     }
   }
 
   /** A term line, `at` being the index of its `=`. */
   private term(words: Token[], at: number, scope: Scope, no: number): Block {
-    const params = at === 0 ? [] : this.params(words, scope).params;
-    const term = parseTerm(words.slice(at + 1), words[at], scope);
+    const read = at === 0 ? undefined : this.params(words, scope);
+    const params = read?.params ?? [];
+    const term = parseTerm(words.slice(at + 1), words[at], scope, read?.types);
 
     // Nothing is inferred, so a free variable with no param to type it has no type at all.
     for (const free of freeVars(term)) {
@@ -349,6 +364,7 @@ class Parser {
       kind: 'term',
       term,
       params,
+      types: read?.types ?? new Set(),
       delta: reachable(term, scope),
       line: no,
       endLine: no,

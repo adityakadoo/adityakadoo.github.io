@@ -16,19 +16,20 @@ and a third makes three
 A blank line ends a run of lines, which is why this paragraph is not a fourth item of the list above it.
 
 Sigils
-  Three characters carry meaning inside a line, and each of them needs a name touching it.
+  Four characters carry meaning inside a line, and each of them needs a name touching it.
 
   \@name names a constant: @name
   \#name underlines it: #name
   \\name is a binder in a term, and in prose it is the name set as mathematics: \n
+  \&name is a binder in a type, and in prose it is the name set as code: &X
 
-  A constant is the same thing wherever it is written. In a term it is called, so it carries the brackets of its arguments; in prose it is only the name of one. Either way it is set bold, in a definition head and in a call as much as in a sentence. Nothing in the language sets a word in the monospace face.
+  A constant is the same thing wherever it is written. In a term it is called, so it carries the brackets of its arguments; in prose it is only the name of one. Either way it is set bold, in a definition head and in a call as much as in a sentence. The monospace face belongs to the \& sigil alone, which quotes a name rather than using one.
 
-  A sigil with no name touching it is plain text, so a lone @ or # is just itself.
+  A sigil with no name touching it is plain text, so a lone @, # or & is just itself.
 
-  A backslash before any character that cannot start a name writes that character literally. So \@, \#, \(, \: and \\ are ordinary text, which is how the three lines above were typed.
+  A backslash before any character that cannot start a name writes that character literally. So \@, \#, \&, \(, \: and \\ are ordinary text, which is how the four lines above were typed.
 
-  Seven more characters are structural rather than naming, because a term and its types need them: \( and \) bracket part of either, a comma separates arguments and params, a \: opens a type, an arrow builds one, a \* is the type of a type, and a \= divides a term line from the params in front of it. In prose they are printed as themselves, so (brackets), a comma, a colon, an arrow -> and a = all need no escape.
+  Seven more characters are structural rather than naming, because a term and its types need them: \( and \) bracket part of either, a comma separates arguments and params, a \: opens a type, an arrow builds one, a \* is the sort of a type, and a \= divides a term line from the params in front of it. In prose they are printed as themselves, so (brackets), a comma, a colon, an arrow -> and a = all need no escape.
 
   There is no emphasis character. The colon used to be one and now opens a type instead.
 
@@ -91,7 +92,7 @@ Structure comes from indentation
 Types and terms
   Nothing anywhere is inferred. Every binder, every free variable and every constant carries the type written for it, which is why a term line below begins by giving its free variables types.
 
-  A type is a declared name, an arrow between two types, or a \*. A declaration of \* declares a type and nothing else, which is where every type on this page starts.
+  A type is a declared name, an arrow between two types, a \& over one of either, or a \*. A declaration of \* declares a type and nothing else, which is where every type on this page starts.
 
   @Nat : *
     The natural numbers, declared and left at that. Nothing in the language says what one is; a base type is a name, and that is all a type needs to be.
@@ -116,7 +117,9 @@ Types and terms
   Reading a type
     Arrows group to the right, so \Nat -> \Nat -> \Nat is a function taking a \Nat and giving back another function. Brackets group and do nothing else, so \(\Nat -> \Nat) -> \Nat is the other reading: a function whose own argument is a function.
 
-    A name nothing declares is not a type, so a misspelt one is caught rather than quietly believed. A \* is only ever a whole type, never part of an arrow.
+    A name nothing declares is not a type, so a misspelt one is caught rather than quietly believed. A \* is never built into a type: it stands on its own to declare one, and as the thing a binder abstracts over, and nowhere else.
+
+    A \& is one binder covering two things, and which it is depends on what follows the colon. Over a term it is the arrow it was always a way of writing — \&x \: \Nat \Nat is \Nat -> \Nat, and the name is dead, because a type is built out of type names and \x is not one. Over a type it is a \Pi, and there the name is live. Both halves run as far right as they can, so neither needs a bracket to say where it ends.
 
   Definitions
     A name with a type after it defines a constant. What else is written decides which of three kinds it is.
@@ -199,6 +202,41 @@ Types and terms
         x : Nat = \y : Nat x
 
       = @broken(@zero())
+
+  The second order
+    A binder annotated \* abstracts over a type rather than over a term, and what it takes is written where an argument is written. So the identity is written once and used at every type.
+
+    @id : &X : * X -> X
+      Whatever it is given, given back.
+
+      = \X : * \x : X x
+
+    = @id() Nat @zero()
+
+    The type of that binder is a \Pi, written with the \& the arrow is written with, which is why the two live under one mark: a type abstraction is an abstraction, and an instantiation is an application. The four rules are still four, and the derivation reads exactly as it did before — the only new thing in it is a type standing where a term stands.
+
+    A type gets no line of its own in a derivation, for the reason a variable gets none: it is not a term and has no type, so the rule that reads it has already said what it did with it.
+
+    = \X : * \x : X x
+
+    What tells @id() Nat from @twice(...) is not the shape, which is the same shape. It is that \Nat was declared a type and so can only be one. Nothing in the language is inferred, so by the time an argument is read it is already settled which it is, and a bracket is settled by what it opens.
+
+    Instantiation is impredicative: a \Pi may be instantiated at any type at all, quantified ones and itself included.
+
+    = @id() (&X : * X -> X) @id()
+
+    Two types are the same up to the name a \Pi binds, so a definition declared with one name and written with another still matches. There is nothing else to compare: with no type operators a type is already in normal form.
+
+    A param annotated \* opens a type variable, which is how a term line says what it is polymorphic in, and a definition with one takes a type at every call. What is put in reaches the params after it and the declared type with them.
+
+    @ap : Y
+      A function, and something to give it.
+
+      X : *, Y : *, f : X -> Y, x : X = f x
+
+    = @ap(Nat, Nat, @succ(), @zero())
+
+    A type can stand inside a term but cannot be the whole of one. A \* is its sort, a term line is for terms, and a line whose term comes out at \* is reported like any other type error.
 
 Mathematics in prose
   Let \alpha be the learning rate and \n the number of steps, so that after \n updates the error is on the order of \epsilon.

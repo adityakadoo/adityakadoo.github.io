@@ -16,7 +16,7 @@ import {
   type Term,
 } from '../scroll/term';
 import { texOfName, texOfSymbol, texOfTerm, texOfType } from '../scroll/tex';
-import { arrow, base, sameType, showType, STAR, type Type } from '../scroll/type';
+import { all, arrow, base, sameType, showType, STAR, substType, type Type } from '../scroll/type';
 import { tokenize } from '../scroll/tokens';
 
 const N = base('Nat');
@@ -40,6 +40,8 @@ function show(t: Term, prec = 0): string {
     }
     case 'const':
       return `@${t.name}(${t.args.map((a) => show(a)).join(', ')})`;
+    case 'type':
+      return `[${showType(t.type)}]`;
   }
 }
 
@@ -82,7 +84,7 @@ test('a base type has to be declared, because no type anywhere is inferred', () 
 
 test('a star is a type on its own and never part of one', () => {
   assert.deepEqual(parseScroll('@Nat : *\n').blocks.length, 1);
-  for (const bad of ['@P : * -> *\n', '@P : Nat -> *\n']) {
+  for (const bad of ['@P : * -> *\n', '@P : Nat -> *\n', '@P : &X : * *\n']) {
     assert.throws(
       () => parseScroll(`@Nat : *\n\n${bad}`),
       (e: { code?: string }) => e.code === E.STAR_IN_TYPE,
@@ -91,7 +93,72 @@ test('a star is a type on its own and never part of one', () => {
   }
 });
 
+test('a "&" over a term is an arrow, the binder being one the body can never use', () => {
+  assert.deepEqual(typeOf('&x : Nat B'), arrow(N, base('B')));
+  assert.deepEqual(typeOf('&x : Nat -> Nat B'), arrow(NN, base('B')));
+  // Which name it was written with makes no difference at all, there being nothing to make.
+  assert.deepEqual(typeOf('&a : Nat B'), typeOf('&b : Nat B'));
+});
+
+test('a "&" over a type is a Pi, and its body may use what it binds', () => {
+  assert.deepEqual(typeOf('&X : * X -> X'), all('X', arrow(base('X'), base('X'))));
+  // Greedy both ways: the annotation stops at `*`, and the body runs to the end.
+  assert.equal(showType(typeOf('&X : * &Y : * X -> Y')), '&X : * &Y : * X -> Y');
+  assert.deepEqual(typeOf('(&X : * X) -> Nat'), arrow(all('X', base('X')), N));
+});
+
+test('a Pi is equal up to the name it binds, and an arrow has no name to speak of', () => {
+  assert.ok(sameType(typeOf('&X : * X -> X'), typeOf('&Y : * Y -> Y')));
+  assert.ok(!sameType(typeOf('&X : * &Y : * X'), typeOf('&X : * &Y : * Y')));
+  // A free name stands for itself, so the same spelling bound and free is not the same.
+  assert.ok(!sameType(all('Y', arrow(base('X'), N)), all('X', arrow(base('X'), N))));
+});
+
+test('a type variable is in scope for the body of its binder and no further', () => {
+  // Read on a definition head, where a type is read strictly rather than falling back to
+  // prose: the `X` outside the binder is a name nothing declares.
+  broken('@Nat : *\n\n@Bad : (&X : * X) -> X\n', E.UNKNOWN_TYPE);
+  // In scope within it, though, which is the whole point of binding one.
+  assert.ok(typeOf('&X : * X -> X'));
+});
+
+test('instantiating renames a binder that would catch the type going in', () => {
+  const inner = all('X', arrow(base('Y'), base('X')));
+  assert.deepEqual(substType(inner, 'Y', base('X')), all('X_1', arrow(base('X'), base('X_1'))));
+  // Nothing to catch, nothing to rename.
+  assert.deepEqual(substType(inner, 'Y', base('Z')), all('X', arrow(base('Z'), base('X'))));
+  // Shadowed, so the binder's own name is a different variable from there down.
+  assert.deepEqual(substType(all('X', base('X')), 'X', N), all('X', base('X')));
+});
+
 // ---- the term grammar -------------------------------------------------------------------
+
+/** A term read with a context, which is what tells a type apart from a term in it. */
+const inScope = (src: string): string => {
+  const b = lastTerm(`@Nat : *\n\n@B : *\n\n${src}\n`);
+  return show(b.term);
+};
+
+test('juxtaposition is read as a type or as a term by what the name was declared to be', () => {
+  assert.equal(inScope('f : Nat -> Nat, x : Nat = f x'), 'f x');
+  assert.equal(inScope('f : &X : * X = f Nat'), 'f [Nat]');
+  // A bracket is read by what it opens, which is enough: every type starts with a name,
+  // a bracket or a `&`.
+  assert.equal(inScope('f : &X : * X = f (Nat -> B)'), 'f [Nat -> B]');
+  assert.equal(inScope('f : &X : * X = f (&X : * X)'), 'f [&X : * X]');
+  assert.equal(inScope('f : Nat -> Nat, x : Nat = f ((\\y : Nat y) x)'), 'f ((\\y:Nat.y) x)');
+});
+
+test('a binder over a type puts its name in scope as one, for its body and no further', () => {
+  assert.equal(inScope('= \\X : * \\x : X x'), '\\X:*.\\x:X.x');
+  // `X` is a type inside the binder and nothing outside it, so the second use is a term.
+  assert.equal(inScope('f : Nat -> Nat, X : Nat = (\\X : * \\x : X x) Nat (f X)'), '(\\X:*.\\x:X.x) [Nat] (f X)');
+});
+
+test('a star is not something a term can contain, there being nothing to instantiate at it', () => {
+  broken('@Nat : *\n\nf : &X : * X = f *\n', E.NOT_A_TERM);
+});
+
 
 test('application associates to the left', () => {
   assert.equal(parsed('f g x'), 'f g x');
@@ -472,7 +539,7 @@ test('a type is set in italics, bracketed only where the arrows would read diffe
   assert.equal(texOfType(N), '\\textit{Nat}');
   assert.equal(texOfType(arrow(N, arrow(N, N))), '\\textit{Nat} \\to \\textit{Nat} \\to \\textit{Nat}');
   assert.equal(texOfType(arrow(NN, N)), '(\\textit{Nat} \\to \\textit{Nat}) \\to \\textit{Nat}');
-  assert.equal(texOfType(STAR), '\\ast');
+  assert.equal(texOfType(STAR), '\\mathord{\\ast}');
 });
 
 test('only the brackets that change the reading survive', () => {

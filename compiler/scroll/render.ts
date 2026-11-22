@@ -8,7 +8,7 @@
  * Text is always escaped, because no character in a line is markup. Only the four sigils
  * produce anything:
  *
- *   @name  <strong>    #name  <u>    \name  the name as mathematics
+ *   @name  <strong>    #name  <u>    \name  the name as mathematics    &name  <code>
  *
  * Spacing is copied from the source, using the whitespace each token recorded in front of
  * itself, so a line reads back exactly as it was written.
@@ -25,7 +25,13 @@ import GithubSlugger from 'github-slugger';
 import type { Heading } from '../types';
 import type { Block, Document, ListItem } from './ast';
 import { check, trace } from './check';
-import { renderDerived, renderHead, renderJudgement, renderName, renderTerm } from './tex';
+import {
+  renderDerived,
+  renderHead,
+  renderJudgement,
+  renderName,
+  renderTerm,
+} from './tex';
 import type { Token } from './tokens';
 
 const ESC: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -45,6 +51,10 @@ function word(t: Token): string {
       return `<u>${escapeHtml(t.value)}</u>`;
     case 'lambda':
       return renderName(t.value);
+    // A `&` binds in a type; in prose there is no type around it, so it is the name
+    // quoted as a piece of the language rather than set as mathematics.
+    case 'all':
+      return `<code>${escapeHtml(t.value)}</code>`;
     default:
       return escapeHtml(t.value);
   }

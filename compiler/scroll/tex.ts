@@ -84,10 +84,21 @@ export const texOfSymbol = (name: string) => texOfName(name, 'plain', true);
 /**
  * A type. Arrows group rightwards, so only a domain that is itself an arrow needs brackets.
  * Every name in one is italic, which is what tells a type from a term beside it.
+ *
+ * The two readings of `&` are written apart, because they are different things. One over a
+ * term is an arrow and its binder is dead, so it is written as the arrow it is; one over a
+ * type is a `Π`, and since `*` is the only thing it could range over, the annotation is
+ * left off and the name alone is enough.
  */
 export function texOfType(t: Type, right = false): string {
-  if (t.k === 'star') return '\\ast';
+  // Ordinary rather than binary, or KaTeX spaces it as though something were either side.
+  if (t.k === 'star') return '\\mathord{\\ast}';
   if (t.k === 'base') return texOfName(t.name, 'italic');
+  if (t.k === 'all') {
+    // A `Π` runs to the end of its context, so anything to its left has to bracket it.
+    const s = `\\Pi ${texOfName(t.param, 'italic')}.${texOfType(t.body)}`;
+    return right ? `(${s})` : s;
+  }
   const s = `${texOfType(t.from, true)} \\to ${texOfType(t.to)}`;
   return right ? `(${s})` : s;
 }
@@ -121,6 +132,10 @@ export function texOfTerm(t: Term, prec = 0, d?: Display, path: Path = []): stri
   switch (t.t) {
     case 'var':
       return texOfName(t.name);
+    // A type written where a term is: an argument a binder over a type was waiting for.
+    // It is already an atom or brackets itself, so it never needs any adding.
+    case 'type':
+      return texOfType(t.type, prec > 1);
     case 'lam': {
       const ann = d?.bare.has(path.join('.')) ? '' : `{:}${texOfType(t.type)}`;
       const s = `\\lambda ${texOfName(t.param)}${ann}.${texOfTerm(t.body, 0, d, down(0))}`;
@@ -189,7 +204,8 @@ export function texOfDerived(step: Derived, d: Display): string {
     case 'bind':
       return `${label('var')}${texOfName(step.param.name)}{:}${texOfType(step.param.type)}`;
     case 'typed':
-      return `${label(step.rule)}${texOfTerm(step.term, 0, d)}{:}${texOfType(step.type)}`;
+      // Written from where it stands, so the binders `d` calls bare are the ones that are.
+      return `${label(step.rule)}${texOfTerm(step.term, 0, d, step.path)}{:}${texOfType(step.type)}`;
     case 'done':
       return `${texOfTerm(step.term, 0, d)}{:}${texOfType(step.type)}`;
   }
