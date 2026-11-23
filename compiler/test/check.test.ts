@@ -3,9 +3,13 @@ import { test } from 'node:test';
 import type { Block } from '../scroll/ast';
 import { check, lookup, trace, type Deriv } from '../scroll/check';
 import { parseScroll } from '../scroll/parse';
-import { reduceOnce } from '../scroll/term';
+import { arrow, pi, reduceOnce, sameTerm, showTerm, v, STAR, type Type } from '../scroll/term';
 import { texOfDerived, texOfTerm } from '../scroll/tex';
-import { all, arrow, base, sameType, showType } from '../scroll/type';
+
+/** A `&` over a type, which is what the old two-layer grammar called a forall. */
+const all = (param: string, body: Type): Type => pi(param, STAR, body);
+/** A declared type name, which is a variable like any other now. */
+const base = v;
 
 const N = base('Nat');
 const PRE =
@@ -35,7 +39,7 @@ const checked = (src: string) => {
 /** The type the last term line is given, or the reason it is given none. */
 function typed(src: string): string {
   const r = checked(src);
-  return r.ok ? showType(r.deriv.type) : `fault: ${r.fault.message}`;
+  return r.ok ? showTerm(r.deriv.type) : `fault: ${r.fault.message}`;
 }
 
 /** Every rule used in the tree, from the root down, left to right. */
@@ -316,26 +320,23 @@ test('(appl) over a type instantiates the Pi it is applied to', () => {
 });
 
 test('a Pi wants a type and an arrow wants a term, and neither takes the other', () => {
-  assert.equal(
-    typed(`${ID}= @id() @zero()\n`),
-    'fault: this has type &X : * X -> X, which wants a type before it wants a term',
-  );
+  assert.equal(typed(`${ID}= @id() @zero()\n`), 'fault: this is a term, where the type * was wanted');
   assert.equal(
     typed('x : Nat = @succ() Nat\n'),
-    'fault: this has type Nat -> Nat, which is not a "&" over a type, so a type cannot be put in it',
+    'fault: this is a type, where a term of type Nat was wanted',
   );
 });
 
 test('a "&" over a term is the arrow it was always a way of writing', () => {
   assert.equal(typed('f : &x : Nat B, y : Nat = f y\n'), 'B');
   // Which is to say the two parse to one type, binder and all.
-  assert.ok(sameType(lastTerm(PRE + 'f : &x : Nat B = f\n').params[0].type, arrow(N, base('B'))));
+  assert.ok(sameTerm(lastTerm(PRE + 'f : &x : Nat B = f\n').params[0].type, arrow(N, base('B'))));
 });
 
 test('a Pi is equal up to the name it binds', () => {
   // Declared with one name, defined with another, and the comparison still goes through.
   assert.equal(typed('@id : &Y : * Y -> Y\n  = \\X : * \\x : X x\n'), '&X : * X -> X');
-  assert.ok(sameType(all('X', arrow(base('X'), base('X'))), all('Y', arrow(base('Y'), base('Y')))));
+  assert.ok(sameTerm(all('X', arrow(base('X'), base('X'))), all('Y', arrow(base('Y'), base('Y')))));
 });
 
 test('a param annotated "*" opens a type variable, for the params after it and the term', () => {
@@ -367,4 +368,25 @@ test('a binder that would catch a type going in is moved aside first', () => {
   const once = reduceOnce(b.term, b.delta)!;
   // The inner binder was `X` too, and `X` is what went in, so it stood aside as `X_1`.
   assert.equal(texOfTerm(once), '\\lambda X_{1}{:}\\mathord{\\ast}.\\lambda f{:}X \\to X_{1}.f');
+});
+
+
+// ---- types depending on types --------------------------------------------------------
+
+const LIST = '@List : * -> *\n  = \\X : * X\n\n';
+
+test('a kind is a type of types, so * -> * may be declared and inhabited', () => {
+  assert.equal(typed('@List : * -> *\n  = \\X : * X\n'), '* -> *');
+  assert.equal(typed(`${LIST}= List Nat\n`), 'fault: this is a type, where a term belongs');
+});
+
+test('(conv) lets a type written as a redex stand where its contractum was wanted', () => {
+  // List Nat reduces to Nat, so a term of type Nat has type List Nat too.
+  assert.equal(typed(`${LIST}x : List Nat = x\n`), 'List Nat');
+  // The derived type is still written List Nat; conversion is what lets zero fill it.
+  assert.equal(typed(`${LIST}= (\\X : * \\x : X x) (List Nat) @zero()\n`), 'List Nat');
+  assert.equal(
+    typed(`${LIST}@one : Nat\n  = (\\X : * \\x : X x) (List Nat) @zero()\n`),
+    'Nat',
+  );
 });

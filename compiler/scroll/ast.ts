@@ -19,8 +19,7 @@
  * Every node keeps the tokens it was written with, so the renderer can reproduce a line
  * exactly, spacing included.
  */
-import type { Delta, Param, Term } from './term';
-import type { Type } from './type';
+import type { Delta, Kinds, Param, Term, Type } from './term';
 import type { Token } from './tokens';
 
 /** Where a node sits in the file, for diagnostics and for source mapping. */
@@ -75,7 +74,7 @@ export interface TermBlock extends Span {
   /** Γ at the root of the derivation. */
   params: Param[];
   /** The type variables the params opened, which the definition's head may also use. */
-  types: ReadonlySet<string>;
+  types: Kinds;
   /** The type the definition this line defines declared for itself, if it is in one. */
   expect?: Type;
   /** The constants the term can reach, so the page can check and reduce it. */

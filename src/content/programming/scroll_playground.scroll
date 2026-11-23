@@ -225,7 +225,7 @@ Types and terms
 
     = @id() (&X : * X -> X) @id()
 
-    Two types are the same up to the name a \Pi binds, so a definition declared with one name and written with another still matches. There is nothing else to compare: with no type operators a type is already in normal form.
+    Two types are the same up to the name a \Pi binds, so a definition declared with one name and written with another still matches. With operators they are the same up to reduction too: a type written as a redex is the type it reduces to, and (conv) is the rule that says so.
 
     A param annotated \* opens a type variable, which is how a term line says what it is polymorphic in, and a definition with one takes a type at every call. What is put in reaches the params after it and the declared type with them.
 
@@ -237,6 +237,25 @@ Types and terms
     = @ap(Nat, Nat, @succ(), @zero())
 
     A type can stand inside a term but cannot be the whole of one. A \* is its sort, a term line is for terms, and a line whose term comes out at \* is reported like any other type error.
+
+  Types depending on types
+    A \* may stand in an arrow, and then the arrow is a kind: the type of a type operator. The same binder, the same application, and the same four rules that worked a level down work here — what changed is only which pairs of sorts (form) will take.
+
+    @List : * -> *
+      A type from a type, as the identity on types.
+
+      = \X : * X
+
+    = \x : List Nat x
+
+    What List Nat is, once it has been applied, is Nat — so a term of one is a term of the other, and the derivation that says so ends on (conv) when the declaration asked for Nat and the body still said List Nat.
+
+    @one : Nat
+      Zero, under a type that only looks different.
+
+      = (\X : * \x : X x) (List Nat) @zero()
+
+    A kind depending on a term is refused. Nat -> \* would be a type indexed by a number, which is a larger system than this one, and the declaration is stopped before the name is ever in scope.
 
 Mathematics in prose
   Let \alpha be the learning rate and \n the number of steps, so that after \n updates the error is on the order of \epsilon.

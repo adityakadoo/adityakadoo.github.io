@@ -29,9 +29,18 @@ import type { Block, Document, ListItem } from './ast';
 import { check } from './check';
 import { E, ScrollError } from './errors';
 import { INDENT, splitLines, type Line } from './lines';
-import { freeVars, parseTerm, reachable, type Definition, type Param } from './term';
+import {
+  freeVars,
+  isKind,
+  parseTerm,
+  parseTypeAt,
+  reachable,
+  type Context,
+  type Definition,
+  type Param,
+  type Type,
+} from './term';
 import { columnOf, tokenize, type Token } from './tokens';
-import { isStar, parseTypeAt, withBound, type KnownType, type Type } from './type';
 
 /**
  * The constants in scope while parsing, which is a plain map because scope here is simple:
@@ -41,12 +50,6 @@ import { isStar, parseTypeAt, withBound, type KnownType, type Type } from './typ
  * is recursive.
  */
 type Scope = Map<string, Definition>;
-
-/** A type name is in scope when some `@Name : *` declared it. */
-const knownIn =
-  (scope: Scope): KnownType =>
-  (name) =>
-    scope.get(name)?.sort === 'type';
 
 class Parser {
   /** Index into `lines` of the next line to read. */
@@ -199,30 +202,19 @@ class Parser {
     // declares the type of its body rather than of itself, so the head was already about
     // what is written below it; this is the same dependency, carried one step further.
     const declared =
-      words[1]?.kind === 'colon' ? this.declaredType(words, scope, line?.types) : undefined;
+      words[1]?.kind === 'colon' ? this.declaredType(words, scope, line) : undefined;
 
-    if (declared && isStar(declared)) {
-      if (line) {
-        throw new ScrollError(
-          E.WRONG_SORT,
-          `"@${name}" is declared a type, and a type is not defined by a term`,
-          line.line,
-          1,
-          2,
-          'A type is declared by ": *" and nothing else; take the term line out',
-        );
-      }
-      scope.set(name, { sort: 'type' });
-    } else if (declared) {
+    if (declared) {
       // The definition declares the type of its body, so the line's term is checked against
-      // it rather than against a signature built from the params.
+      // it rather than against a signature built from the params. One level is like another:
+      // `@Nat : *` with no term line is an axiom, and `@List : * -> *` with one is a type
+      // operator, checked the way a term definition is.
       if (line) line.expect = declared;
       // Checked here, before the name is in scope, because what it decides is whether
       // anything after this may call the name at all. The block renders its own reason; this
       // is only the flag that stops the constant being spent elsewhere.
       const faulty = line && !check(line.params, line.term, line.delta, declared).ok;
       scope.set(name, {
-        sort: 'term',
         type: declared,
         params: line?.params ?? [],
         body: line?.term,
@@ -243,9 +235,8 @@ class Parser {
   }
 
   /** The `: type` of a definition head, which has to be the whole rest of the line. */
-  private declaredType(words: Token[], scope: Scope, opened?: ReadonlySet<string>): Type {
-    const known = withBound(knownIn(scope), opened ?? new Set())!;
-    const { type, next } = parseTypeAt(words, 2, words[1], known);
+  private declaredType(words: Token[], scope: Scope, line?: Extract<Block, { kind: 'term' }>): Type {
+    const { type, next } = parseTypeAt(words, 2, words[1], scope, line?.types);
     const rest = words[next];
     if (rest) {
       throw new ScrollError(
@@ -255,6 +246,20 @@ class Parser {
         columnOf(rest),
         rest.end + 1,
         'A definition head is the name and its type; everything else goes in the body below it',
+      );
+    }
+    // A declared type has to be a type: what it has has to be a sort, so that a name given
+    // it stands somewhere on the ladder. `Nat -> *` is where that fails.
+    const sort = check(line?.params ?? [], type, reachable(type, scope), 'type');
+    if (!sort.ok) {
+      const at = words[2];
+      throw new ScrollError(
+        E.BAD_TYPE,
+        `the type of "@${words[0].value}" is not one: ${sort.fault.message}`,
+        at.line,
+        columnOf(at),
+        (words[next - 1] ?? at).end + 1,
+        'A type is a declared name, an arrow, a "&" over a type or a term, or "*"',
       );
     }
     return type;
@@ -292,10 +297,9 @@ class Parser {
    * how a term line says what it is polymorphic in. It is in scope for the params after it
    * and for the term, so `X : *, x : X = x` reads left to right like everything else.
    */
-  private params(words: Token[], scope: Scope): { params: Param[]; types: Set<string>; at: number } {
+  private params(words: Token[], scope: Scope): { params: Param[]; types: Map<string, Type>; at: number } {
     const params: Param[] = [];
-    const types = new Set<string>();
-    const known = withBound(knownIn(scope), types)!;
+    const types = new Map<string, Type>();
     let i = 0;
     for (;;) {
       const name = words[i];
@@ -310,7 +314,7 @@ class Parser {
           'Write them as "f : Nat -> Nat, x : Nat = f x"',
         );
       }
-      const { type, next } = parseTypeAt(words, i + 2, colon, known);
+      const { type, next } = parseTypeAt(words, i + 2, colon, scope, types);
       if (params.some((p) => p.name === name.value)) {
         throw new ScrollError(
           E.DUPLICATE_PARAM,
@@ -321,7 +325,7 @@ class Parser {
         );
       }
       params.push({ name: name.value, type });
-      if (isStar(type)) types.add(name.value);
+      if (isKind(type)) types.set(name.value, type);
       i = next;
       if (words[i]?.kind === 'comma') {
         i++;
@@ -348,8 +352,10 @@ class Parser {
     const term = parseTerm(words.slice(at + 1), words[at], scope, read?.types);
 
     // Nothing is inferred, so a free variable with no param to type it has no type at all.
+    // A declared type is written as a bare name too, and that name is not free: the
+    // definition is what gives it a type, exactly as a param would.
     for (const free of freeVars(term)) {
-      if (params.some((p) => p.name === free)) continue;
+      if (params.some((p) => p.name === free) || scope.has(free)) continue;
       throw new ScrollError(
         E.FREE_VARIABLE,
         `"${free}" is free in this term and nothing on the line gives it a type`,
@@ -364,7 +370,7 @@ class Parser {
       kind: 'term',
       term,
       params,
-      types: read?.types ?? new Set(),
+      types: read?.types ?? new Map(),
       delta: reachable(term, scope),
       line: no,
       endLine: no,

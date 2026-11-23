@@ -1,10 +1,11 @@
 # The scroll language
 
-A notes-writing language that renders like Markdown and parses like Python, with the
-second-order lambda calculus in it. Every term in a note is typed and reduced when the note
-is built, so a page is static HTML and a reader runs no JavaScript to read a derivation.
-There is no Markdown syntax: structure comes from indentation and blank lines, and the only
-meaningful characters inside a line are four sigils and seven structural marks.
+A notes-writing language that renders like Markdown and parses like Python, with λω in it —
+terms depending on types and types depending on types. Every term in a note is typed and
+reduced when the note is built, so a page is static HTML and a reader runs no JavaScript to
+read a derivation. There is no Markdown syntax: structure comes from indentation and blank
+lines, and the only meaningful characters inside a line are four sigils and seven structural
+marks.
 
 This document is the specification and the implementation map. The grammar below is the
 normative one; it is the grammar from the design discussion with the holes closed, and each
@@ -38,7 +39,7 @@ Seven characters are structural rather than naming, because a term and its types
 | `=` | divides a term line from the params in front of it |
 | `:` | opens a type, on a param, a binder or a definition head |
 | `->` | builds a function type, grouping to the right |
-| `*` | the sort of a type |
+| `*` | the sort of a type; may stand in a kind (`* -> *`) |
 
 They are tokens everywhere, but only a term or a type gives them a meaning; in prose they
 print as themselves, so `(brackets)`, a comma, a colon, an arrow `->`, a `*` and a stray `=`
@@ -105,20 +106,17 @@ heading   : line NEWLINE quote
 list      : (line | heading) (NEWLINE (line | heading))+
 
 defn      : const typing? (NEWLINE quote)?
-typing    : ":" type
-type      : iden                                    a declared base type, or a bound one
-          | type "->" type                          grouping to the right
-          | "(" type ")"                            [fix] bracketing only
-          | quant typing type                       over a type it is a Π; over a term, an arrow
-          | "*"                                     the sort of a type; never built into one
-
+typing    : ":" term                                a type is a term; what level it stands at
+                                                    is settled by checking, not by the grammar
 termline  : params "=" term
 params    : "" | params "," iden typing             every free variable of the term, typed
-term      : iden                                    a variable
+term      : iden                                    a variable, or a nullary definition by name
+          | "*"                                     the sort of a type; `$` is not in the grammar
           | "(" term ")"                            bracketing only
           | term term                               application, associating left
-          | term type                               instantiation, associating left
+          | term "->" term                          a `&` with a dead binder, grouping right
           | lambda typing term                      abstraction; the binder carries its type
+          | quant typing term                       a Π; over a dead binder, an arrow
           | const tuple                             a call; the name must be in Δ, with this arity
 tuple     : "(" ")" | "(" term ("," term)* ")"      any terms, in a call
 
@@ -281,42 +279,39 @@ Nothing is inferred. Every binder, every free variable and every constant carrie
 type, which is why a term line begins by giving its free variables types — those params are
 the initial Γ, and a free variable not among them is `S037`.
 
-The system is **λ2**, the second order: terms may depend on types. Four rules, the first
-three Barendregt's and the fourth the one this language adds — and they are still four,
-because each of (abst) and (appl) covers both orders at once:
+The system is **λω**: terms may depend on types and types may depend on types. One grammar
+is read at every level — a type is a term — and what a system of the λ-cube *is* is the pairs
+of sorts (form) will take. This one takes three:
 
 ```
+(*,*)   a term from a term    Nat -> Nat
+($,*)   a term from a type    ΠX.X -> X
+($,$)   a type from a type    * -> *
+```
+
+The fourth, `(*,$)`, would be a type indexed by a term, and is refused. `$` itself is not in
+the grammar: it is printed when a derivation reaches a kind, and nowhere an author can write
+it, so nothing can be bound over it.
+
+```
+(sort)   Γ ⊢ * : $
 (var)    Γ ⊢ x : σ                                      if x:σ ∈ Γ
-
-(appl)   Γ ⊢ M : σ→τ    Γ ⊢ N : σ    ⟹    Γ ⊢ M N : τ
-         Γ ⊢ M : ΠX.τ                 ⟹    Γ ⊢ M A : τ[X := A]
-
-(abst)   Γ, x:σ ⊢ M : τ              ⟹    Γ ⊢ λx:σ.M : σ→τ
-         Γ, X:∗ ⊢ M : τ              ⟹    Γ ⊢ λX:∗.M : ΠX.τ
-
-(const)  Γ ⊢ a₁ : σ₁ … Γ ⊢ aₙ : σₙ   ⟹    Γ ⊢ @F(a₁…aₙ) : τ
-                                           if F was declared `: τ` with params p₁:σ₁ … pₙ:σₙ
+(appl)   Γ ⊢ M : &x:σ.τ   Γ ⊢ N : σ    ⟹    Γ ⊢ M N : τ[x := N]
+(abst)   Γ, x:σ ⊢ M : τ               ⟹    Γ ⊢ λx:σ.M : &x:σ.τ
+(form)   Γ ⊢ σ : s₁   Γ, x:σ ⊢ τ : s₂ ⟹    Γ ⊢ &x:σ.τ : s₂
+(conv)   Γ ⊢ M : σ    σ ≃ τ           ⟹    Γ ⊢ M : τ
+(const)  Γ ⊢ a₁ : σ₁ … Γ ⊢ aₙ : σₙ    ⟹    Γ ⊢ @F(a₁…aₙ) : τ
+                                             if F was declared `: τ` with params p₁:σ₁ … pₙ:σₙ
 ```
 
-That the rules do not grow is the point of writing both binders with one mark. In the
-λ-cube's own presentation a type abstraction *is* an abstraction and an instantiation *is* an
-application; only what may stand in an argument changes. A type standing where a term does is
-therefore the only node the second order needs, and the derivation display is untouched by
-it.
+Conversion is the triple **(weak)**, **(form)**, **(conv)** in `term.ts`. Both sides are
+reduced to weak-head normal form; their outer constructors are matched; the pieces convert.
+Weakening is silent — Γ is a list the rules append to. Instantiation is **impredicative** at
+`($,*)`, and λω is still strongly normalising, so §4 may go on reducing everything where it
+is written.
 
-The two readings of `&x : A B` are the two formation rules that make this λ2 and not
-something larger. Over a term it is the arrow it was always a way of writing, and its binder
-is dead — a type is built from type names, and a term variable is not one, so `x` can never
-appear in `B`. Letting it would be types depending on terms, which is a different and far
-larger system. Over a type it is a `Π`, and its binder is live.
-
-Instantiation is **impredicative**: `ΠX.τ` may be instantiated at any type, a `Π` included
-and itself included. That is what λ2 is, and it is still strongly normalising, so §4 may go
-on reducing everything where it is written.
-
-Two types are equal **up to the name a `Π` binds**, so `ΠX.X→X` and `ΠY.Y→Y` are one type.
-Nothing else needs comparing: there are no type operators, so a type is already in normal
-form and no conversion beyond α is ever wanted.
+Two types are equal up to α and β, so `ΠX.X→X` and `ΠY.Y→Y` are one type, and so are
+`(\X : * X) Nat` and `Nat`. A type operator is an ordinary definition at kind `* -> *`.
 
 A param annotated `*` opens a type variable rather than typing a term one, which is how a
 term line says what it is polymorphic in, and a `*` param of a definition takes a type at
@@ -498,7 +493,7 @@ flowchart TD
   tok --> ast
   term --> ast
   ast --> rend["render.ts<br/>HTML + slugs"]
-  rend --> check["check.ts<br/>the four rules, as a tree<br/>and as a column of lines"]
+  rend --> check["check.ts<br/>the PTS rules, as a tree<br/>and as a column of lines"]
   rend --> red["term.ts<br/>normalForm, per subterm"]
   rend --> tex["tex.ts<br/>names, types, terms, judgements as TeX"]
   term --> check
@@ -513,10 +508,9 @@ to read a derivation.
 | --- | --- |
 | `lines.ts` | Splits physical lines, counts leading spaces, flags tabs. The pre-lexer; indentation is validated by the parser, not here. |
 | `tokens.ts` | The lexer. Scans one line into `const`, `underline`, `lambda`, `all`, `iden`, `text` (escapes included) and the seven structural marks, each with its line, its `[start, end)` offsets and the whitespace in front of it. It knows no structure, because a line has none. |
-| `type.ts` | The `Type` grammar — a base, an arrow, a `Π`, or `*` — with its parser, which is where `&` folds to whichever of the first two it meant; α-equality, simultaneous capture-avoiding substitution, free variables, a plain-text printer for messages, and the rule for where `*` may stand. No TeX, so that `tex.ts` can depend on it rather than the other way round. |
 | `ast.ts` | Six block kinds — `line`, `heading`, `quote`, `list`, `term`, `defn` — plus `ListItem`. Every prose node keeps the tokens it was written with and the lines it spans; a `term` node keeps a parsed `Term`, its params, the type expected of it and the Δ it can reach, and a `defn` keeps its name, its declared type, its params and its body. |
-| `term.ts` | The second-order lambda calculus with constants: the `Term` type with a type on every binder and a node for a type standing where a term does, the parser's reading of an argument as one or the other, `Delta` and its three sorts of `Definition`, the term parser, free variables, simultaneous capture-avoiding substitution, `reachable`, `size`, `reduceOnce` — one leftmost-outermost step, beta over a term or over a type, or delta, or nothing when the term is in normal form — `substTypesIn`, which puts a type through the annotations of a term, `normalForm`, which runs a reduction out under the two bounds of §4, and `Path` with `at`, `replaceAt` and `normaliseAt`, which address a subterm by the same indices a `Deriv` uses for its premises. |
-| `check.ts` | The four rules of §3b, producing a `Deriv` tree rather than a verdict; `trace`, which writes a tree out as the column of lines of §4; and the comparison of a descriptive definition's declared type against the one derived. |
+| `term.ts` | λω as one grammar: `Term`/`Type`, sorts `*` and `$` (the latter unspeakable), `Delta`, the parser, free variables, capture-avoiding substitution, `reachable`, `size`, **(weak)** / **(form)** / **(conv)** for definitional equality, `reduceOnce` / `normalForm` for the derivation's strong reduction, and `Path` with `at`, `replaceAt`, `normaliseAt`. |
+| `check.ts` | The rules of §3b — including (form) and (conv) — producing a `Deriv` tree; `trace`, which writes a tree out as the column of lines of §4; and the comparison of a descriptive definition's declared type against the one derived. |
 | `tex.ts` | A name to TeX by the rules of §1 under a face, a type, a term with only the brackets that change the reading, written against a `Display` saying which binders and constants are settled, a judgement, and a line of a trace. `texOfSymbol` is the prose-only variant that may name a symbol. Also the KaTeX calls, which are the only place anything touches KaTeX. |
 | `parse.ts` | Recursive descent on indentation, carrying Δ. `blocks(depth, scope)` reads runs until a line shallower than `depth` and returns; `run(depth, scope)` collects the lines of one run with their bodies and decides, from how many there are, whether they make a paragraph, a heading or a list. Validating indentation, refusing to consume the blank lines before a dedent, adding a definition to the scope only after its own body is parsed, and the strict/soft split of §2 are the subtle parts. It is also where a descriptive definition is type-checked, because what that decides is whether the name may be called at all. |
 | `render.ts` | Tree to HTML: the six block renderings, the three inline ones, slugs, and the heading list for the table of contents. A term block is checked and reduced here, which is the one place the renderer does more than translate — the derivation is what a term line *renders as*, and it is a pure function of it. |
@@ -593,8 +587,8 @@ These are decisions taken here that are cheap to reverse:
   until somebody wants one.
 - Brackets in a type are a `[fix]`: the sketch had no bracket form, which leaves a left-nested
   arrow like `(Nat -> Nat) -> Nat` with no way to be written.
-- `*` is only ever a whole type. `* -> *` is `S036` rather than a kind, because there is
-  nothing in the language a type-level function could do.
+- `$` is not in the grammar. It is printed when a kind is reached, and an author who wants
+  to quantify over kinds has no spelling for it — which is what keeps this λω.
 - A term line with a misspelt type renders as prose rather than an error, which is the price
   of `Note:` being a sentence (§2).
 - A type error is written into the block rather than stopping the compile, so a note with
@@ -623,13 +617,10 @@ These are decisions taken here that are cheap to reverse:
 - Definitions cannot recurse, and there is no fixed point operator. With types that is no
   longer only a safety measure: a fixed point operator is not typable in λ2 either, so
   recursion would have to arrive as an axiom.
-- The system is λ2 and nothing above it. Types depend on nothing: there are no type
-  operators, so `List` cannot be written as a type taking a type, and there are no types
-  depending on terms. Those are the other two edges of the λ-cube, and each would want a
-  kind language where `*` is now a single mark.
-- A `&` over a term drops its binder, so `&x : Nat Nat` and `Nat -> Nat` are the same type
-  and the first is printed as the second. The name is not kept anywhere, which is right
-  while nothing can use it and wrong the moment anything can.
+- The system is λω and nothing above it. Types depending on terms — the `(*,$)` rule — are
+  refused, so `Nat -> *` is not a kind.
+- A `&` whose body never uses what it binds is printed as an arrow. The binder is still in
+  the node (as `_`), so α-equality and conversion treat `Nat -> B` and `&x : Nat B` as one.
 - A constant is the name rule plus weight, so a one-letter constant is a bold italic letter
   rather than the upright `\mathbf` a vector usually gets. A face alone keeps it one rule
   instead of two, and leaves the shape saying what the name looks like.

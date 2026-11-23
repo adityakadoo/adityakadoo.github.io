@@ -1,30 +1,38 @@
 /**
- * The second-order lambda calculus: the term grammar, and one step at a time.
+ * λω: one grammar, read at every level.
  *
- *   term : iden | "(" term ")" | term term | lambda typing term | term type | const tuple
+ *   term : iden | "*" | "(" term ")" | term term | lambda typing term | quant typing term
+ *        | const tuple
  *
- * Application associates to the left, so `f g x` is `(f g) x`, and a lambda's body is the
- * rest of its context, so `\x : A f x` is `λx:A.(f x)` and `(\x : A f) x` is the way to stop
- * it. A constant is always written with its brackets, `@F(a, b)` or `@zero()`, which is what
- * makes it self-delimiting and therefore never in need of brackets around it.
+ * A type is a term. `Nat`, `Nat -> Nat`, `*` and `\X : * X -> X` are all built by the rules
+ * above, and what tells a term from a type from a sort is not the shape but the type the
+ * thing has. That is what a pure type system is, and it is the reason the λ-cube can add
+ * terms depending on types and types depending on types without adding any syntax at all.
  *
- * Every binder carries its type, because nothing here is inferred. `check.ts` is what reads
- * those types; this module only carries them.
+ * Three levels, each the type of the one below:
  *
- * A binder annotated `*` abstracts over a **type** rather than a term, and what it takes is
- * written in the same place an argument is. So there is one `lam` and one `app`, and the
- * second order needs no node of its own but one: a type standing where a term does. That
- * is how the λ-cube presents it, and it is what keeps the four typing rules at four.
+ *   `zero`        a term, of type `Nat`
+ *   `Nat`         a type, of the sort `*`
+ *   `* -> *`      a kind, of the sort `$`
  *
- * Juxtaposition therefore has to be read two ways, and what tells them apart is what the
- * name was declared to be. Nothing is inferred, so by the time an argument is read it is
- * already known whether it names a type — declared by some `@Name : *`, or opened by a
- * binder standing over it — and `f Nat` is settled before it is parsed.
+ * `$` has no type and no place in the grammar: it is where the ladder stops, and because
+ * nothing can be typed at it nothing can quantify over it either, which is what keeps this
+ * λω and not something inconsistent. It is printed in a derivation and an error message,
+ * and nowhere an author can write it.
  *
- * Reduction is beta and delta together. A constant whose definition is in Δ is a redex like
- * any other: `@F(a, b)` steps to its right-hand side with the arguments put in for the
- * parameters, all at once. Leftmost-outermost order runs over both kinds, so a constant
- * unfolds before its own arguments are touched.
+ * `&x : A B` is the one binder, and it is a `pi`. What it means is settled by whether `x` is
+ * used: a binder nothing uses is a function type and is written `A -> B`, and one the body
+ * uses is a quantifier and is written `ΠX.B`. There is no second node for the arrow, because
+ * there is no second thing: `Nat -> B` and `&x : Nat B` are the same term, and α-equality
+ * makes them compare equal without being told to.
+ *
+ * Which pairs of sorts may be bound is the whole of what distinguishes the systems of the
+ * cube, and `check.ts` holds the three this one allows.
+ *
+ * Reduction is beta and delta together, at every level. A constant whose definition is in Δ
+ * is a redex like any other, so `@F(a, b)` steps to its right-hand side with the arguments
+ * put in, and a bare name standing for a definition of no params steps to its body. λω is
+ * strongly normalising, so both a term and a type run out of steps.
  *
  * This module is the one place reduction is implemented, and it runs in two places: at build
  * time, to render the first line of a derivation, and in the browser, to produce the rest.
@@ -33,33 +41,92 @@
  */
 import { E, ScrollError } from './errors';
 import { columnOf, type Token } from './tokens';
-import {
-  baseNames,
-  freeTypes,
-  isStar,
-  parseTypeAt,
-  substTypes,
-  withBound,
-  type KnownType,
-  type Type,
-} from './type';
+
+/** The two sorts. `*` is what a type has; `$` is what a kind has, and has none itself. */
+export type Sort = '*' | '$';
 
 export type Term =
   | { t: 'var'; name: string }
-  | { t: 'lam'; param: string; type: Type; body: Term }
+  | { t: 'sort'; s: Sort }
+  | { t: 'lam'; param: string; type: Term; body: Term }
+  /** `&x : from to`, which is an arrow when `to` never uses `x`. */
+  | { t: 'pi'; param: string; from: Term; to: Term }
   | { t: 'app'; fn: Term; arg: Term }
-  | { t: 'const'; name: string; args: Term[] }
-  /** A type, standing where a term does: the argument a `\X : *` is waiting for. */
-  | { t: 'type'; type: Type };
+  | { t: 'const'; name: string; args: Term[] };
+
+/**
+ * A term standing one level up. The same grammar; the name says which level is meant, which
+ * is worth saying in a signature even though nothing enforces it but the checker.
+ */
+export type Type = Term;
 
 export const v = (name: string): Term => ({ t: 'var', name });
-export const lam = (param: string, type: Type, body: Term): Term => ({ t: 'lam', param, type, body });
+export const lam = (param: string, type: Term, body: Term): Term => ({ t: 'lam', param, type, body });
+export const pi = (param: string, from: Term, to: Term): Term => ({ t: 'pi', param, from, to });
 export const app = (fn: Term, arg: Term): Term => ({ t: 'app', fn, arg });
 export const con = (name: string, args: Term[]): Term => ({ t: 'const', name, args });
-export const ty = (type: Type): Term => ({ t: 'type', type });
 
-/** Whether a binder abstracts over a type rather than over a term. */
-export const isTypeBinder = (t: Extract<Term, { t: 'lam' }>): boolean => isStar(t.type);
+export const STAR: Term = { t: 'sort', s: '*' };
+export const BOX: Term = { t: 'sort', s: '$' };
+
+export const isSort = (t: Term): boolean => t.t === 'sort';
+export const isStar = (t: Term): boolean => t.t === 'sort' && t.s === '*';
+
+/**
+ * The name a `&` binds when nothing is going to use it, which is what an arrow is.
+ *
+ * A name rather than nothing, because then there is one node and one rule for both. `_` is
+ * writable, so a body could in principle use it; `isArrow` asks whether the body does, not
+ * what the binder is called.
+ */
+const DEAD = '_';
+
+export const arrow = (from: Term, to: Term): Term => pi(DEAD, from, to);
+
+/** Whether a `&` is an arrow: its body never uses what it binds, so the name is dead. */
+export const isArrow = (t: Extract<Term, { t: 'pi' }>): boolean => !occursFree(t.param, t.to);
+
+/**
+ * Whether a term is a **kind**: `*`, or a `&` whose body is one. `* -> *` is a kind, and
+ * `Nat -> Nat` is not.
+ *
+ * This is syntactic and needs no context, because nothing can produce a kind but a sort and
+ * a binder over one: there is no `$` to declare a kind constant with, and no way to apply
+ * anything to reach one. So a type that is a kind says so by its shape.
+ */
+export function isKind(t: Term): boolean {
+  if (t.t === 'sort') return t.s === '*';
+  if (t.t === 'pi') return isKind(t.to);
+  return false;
+}
+
+/**
+ * The sort a well-formed type inhabits: `$` if it is a kind, `*` if it is a type, and
+ * nothing at all for `$` itself, which is where the ladder stops.
+ */
+export const sortOf = (t: Term): Sort | undefined =>
+  t.t === 'sort' && t.s === '$' ? undefined : isKind(t) ? '$' : '*';
+
+/**
+ * How far above a term something of this type stands: 0 a term, 1 a type, 2 a sort.
+ *
+ * A derivation shows what stands at its own level and leaves out what stands above it, the
+ * way a term's derivation says nothing about the types in it. This is how it tells.
+ */
+export const levelOf = (type: Term): number =>
+  type.t === 'sort' && type.s === '$' ? 2 : isKind(type) ? 1 : 0;
+
+/**
+ * The names a line has standing for types, with the kind each was given.
+ *
+ * The kind and not merely the name, because a kind says how many arguments a name takes,
+ * and that is what settles where an annotation stops: in `\x : F Nat y` the `F` takes the
+ * one argument its kind `* -> *` allows, and `y` is left to the body.
+ */
+export type Kinds = ReadonlyMap<string, Type>;
+
+/** How many arguments a kind takes: the arrows down its right-hand side. */
+export const arityOf = (kind: Type): number => (kind.t === 'pi' ? 1 + arityOf(kind.to) : 0);
 
 /** A name with the type written for it: a param of a term line, or an entry of Γ. */
 export interface Param {
@@ -68,12 +135,13 @@ export interface Param {
 }
 
 /**
- * What a constant stands for.
- *
- * A `type` definition is `@Nat : *`, which declares a base type and nothing else. A `term`
- * definition has the type that was declared for it, the params its term line took, and that
- * term — unless it has no term line, in which case it is an **axiom**: a constant of a
+ * What a constant stands for: the type declared for it, the params its term line took, and
+ * that term — unless it has no term line, in which case it is an **axiom**, a constant of a
  * declared type that nothing says the value of, so it never unfolds.
+ *
+ * There is one kind of definition at every level. `@Nat : *` is an axiom whose type is the
+ * sort, which is what declaring a base type is; `@List : * -> *` with a term line is a type
+ * operator, and reads exactly as a term definition does.
  *
  * The declared type is the type of the body, not of the constant as a function. A call
  * supplies the params and has the declared type, which is why an axiom, having no params,
@@ -84,9 +152,12 @@ export interface Param {
  * not what went wrong. Nothing may be built on it: a call to one has no type, and it never
  * unfolds, so one bad definition cannot be quietly spent elsewhere.
  */
-export type Definition =
-  | { sort: 'type' }
-  | { sort: 'term'; type: Type; params: Param[]; body?: Term; faulty?: true };
+export interface Definition {
+  type: Type;
+  params: Param[];
+  body?: Term;
+  faulty?: true;
+}
 
 /**
  * The constants in scope, by name. Plain JSON, because the browser needs it too.
@@ -109,31 +180,34 @@ export interface Context {
  * language is not recursive: a definition only ever reaches ones that came before it.
  */
 export function reachable(t: Term, ctx: Context, into: Delta = {}): Delta {
+  const reach = (name: string) => {
+    const def = ctx.get(name);
+    if (!def || name in into) return;
+    into[name] = def;
+    reachable(def.type, ctx, into);
+    if (def.body) reachable(def.body, ctx, into);
+  };
   switch (t.t) {
-    case 'var':
+    case 'sort':
       return into;
-    case 'type':
-      // A type names the constants that declared it, which is what a judgement writes out.
-      for (const name of baseNames(t.type)) {
-        const def = ctx.get(name);
-        if (def?.sort === 'type' && !(name in into)) into[name] = def;
-      }
+    // A bare name is a type constant as often as it is a variable, and which it is was
+    // settled when it was parsed. Looking it up is what tells them apart again.
+    case 'var':
+      reach(t.name);
       return into;
     case 'lam':
+      reachable(t.type, ctx, into);
       return reachable(t.body, ctx, into);
+    case 'pi':
+      reachable(t.from, ctx, into);
+      return reachable(t.to, ctx, into);
     case 'app':
       reachable(t.fn, ctx, into);
       return reachable(t.arg, ctx, into);
-    case 'const': {
+    case 'const':
       for (const a of t.args) reachable(a, ctx, into);
-      const def = ctx.get(t.name);
-      if (def && !(t.name in into)) {
-        into[t.name] = def;
-        // An axiom has no body to reach any further through.
-        if (def.sort === 'term' && def.body) reachable(def.body, ctx, into);
-      }
+      reach(t.name);
       return into;
-    }
   }
 }
 
@@ -141,10 +215,12 @@ export function reachable(t: Term, ctx: Context, into: Delta = {}): Delta {
 export function size(t: Term): number {
   switch (t.t) {
     case 'var':
-    case 'type':
+    case 'sort':
       return 1;
     case 'lam':
-      return 1 + size(t.body);
+      return 1 + size(t.type) + size(t.body);
+    case 'pi':
+      return 1 + size(t.from) + size(t.to);
     case 'app':
       return 1 + size(t.fn) + size(t.arg);
     case 'const':
@@ -152,20 +228,28 @@ export function size(t: Term): number {
   }
 }
 
+/**
+ * The names a term uses but does not bind, annotations included.
+ *
+ * A type variable is a variable: `X` in `\x : X x` is free there exactly as `f` is free in
+ * `f x`, and one substitution reaches both.
+ */
 export function freeVars(t: Term, into = new Set<string>(), bound: string[] = []): Set<string> {
   switch (t.t) {
+    case 'sort':
+      return into;
     case 'var':
       if (!bound.includes(t.name)) into.add(t.name);
       return into;
-    // A type holds type variables, which are a different thing from the variables of a term
-    // and are kept in scope by the parser rather than counted here.
-    case 'type':
-      return into;
     case 'lam':
+    case 'pi': {
+      // The annotation stands outside the binder, so what it binds cannot reach into it.
+      freeVars(t.t === 'lam' ? t.type : t.from, into, bound);
       bound.push(t.param);
-      freeVars(t.body, into, bound);
+      freeVars(t.t === 'lam' ? t.body : t.to, into, bound);
       bound.pop();
       return into;
+    }
     case 'app':
       freeVars(t.fn, into, bound);
       freeVars(t.arg, into, bound);
@@ -184,9 +268,7 @@ const occursFree = (name: string, t: Term): boolean => freeVars(t).has(name);
  * already in the way becomes `x_2` rather than `x_1_1`, which is why the renderer sets a
  * trailing `_digits` as a subscript: a freshened name reads as the variable it came from.
  */
-const fresh = freshName;
-
-function freshName(name: string, taken: Set<string>): string {
+function fresh(name: string, taken: Set<string>): string {
   const base = name.replace(/_\d+$/, '');
   for (let i = 1; ; i++) {
     const candidate = `${base}_${i}`;
@@ -204,10 +286,10 @@ function freshName(name: string, taken: Set<string>): string {
 export function substMany(t: Term, into: Map<string, Term>): Term {
   if (into.size === 0) return t;
   switch (t.t) {
+    case 'sort':
+      return t;
     case 'var':
       return into.get(t.name) ?? t;
-    case 'type':
-      return t;
     case 'app':
       return app(substMany(t.fn, into), substMany(t.arg, into));
     case 'const':
@@ -215,27 +297,30 @@ export function substMany(t: Term, into: Map<string, Term>): Term {
         t.name,
         t.args.map((a) => substMany(a, into)),
       );
-    case 'lam': {
+    case 'lam':
+    case 'pi': {
+      const build = (param: string, left: Term, right: Term) =>
+        t.t === 'lam' ? lam(param, left, right) : pi(param, left, right);
+      const annot = substMany(t.t === 'lam' ? t.type : t.from, into);
+      const inner = t.t === 'lam' ? t.body : t.to;
+
       // Whatever the binder shadows is out of reach inside it, so drop it and see what is left.
       const live = new Map(into);
       live.delete(t.param);
-      const wanted = [...live.keys()].filter((x) => occursFree(x, t.body));
-      if (wanted.length === 0) return t;
+      const wanted = [...live.keys()].filter((x) => occursFree(x, inner));
+      if (wanted.length === 0) return build(t.param, annot, inner);
       const live2 = new Map(wanted.map((x) => [x, live.get(x)!]));
 
       // If the binder is free in anything going in, it would catch it. Move the binder aside.
       const captures = [...live2.values()].some((a) => occursFree(t.param, a));
-      if (!captures) return lam(t.param, t.type, substMany(t.body, live2));
+      if (!captures) return build(t.param, annot, substMany(inner, live2));
 
-      const taken = freeVars(t.body);
+      const taken = freeVars(inner);
       for (const a of live2.values()) freeVars(a, taken);
       for (const x of live2.keys()) taken.add(x);
       const renamed = fresh(t.param, taken);
-      return lam(
-        renamed,
-        t.type,
-        substMany(substMany(t.body, new Map([[t.param, v(renamed)]])), live2),
-      );
+      const moved = substMany(inner, new Map([[t.param, v(renamed)]]));
+      return build(renamed, annot, substMany(moved, live2));
     }
   }
 }
@@ -243,122 +328,182 @@ export function substMany(t: Term, into: Map<string, Term>): Term {
 /** `t[x := arg]`, renaming a binder that would otherwise capture a free name of `arg`. */
 export const subst = (t: Term, x: string, arg: Term): Term => substMany(t, new Map([[x, arg]]));
 
-/** The type variables a term uses but does not bind, in its annotations and its arguments. */
-export function freeTypesIn(t: Term, into = new Set<string>(), bound: string[] = []): Set<string> {
+/** The binders open over a point, innermost first. */
+export type Bound = { name: string; up: Bound } | undefined;
+
+const boundAt = (b: Bound, name: string, depth = 0): number | undefined =>
+  !b ? undefined : b.name === name ? depth : boundAt(b.up, name, depth + 1);
+
+/**
+ * Equality up to the names of bound variables, so `ΠX.X -> X` is `ΠY.Y -> Y` and
+ * `&x : Nat Nat` is `Nat -> Nat`.
+ *
+ * Two binders are the same when they were opened at the same point, which `depth` counts.
+ * A free name stands for itself and is compared by name; a bound one is compared by the
+ * depth it was bound at, which is what makes the name itself not matter.
+ */
+export function sameTerm(a: Term, b: Term, l: Bound = undefined, r: Bound = undefined): boolean {
+  if (a.t === 'sort' || b.t === 'sort') return a.t === 'sort' && b.t === 'sort' && a.s === b.s;
+  if (a.t === 'var' && b.t === 'var') {
+    const i = boundAt(l, a.name);
+    const j = boundAt(r, b.name);
+    return i === undefined && j === undefined ? a.name === b.name : i === j;
+  }
+  if (a.t === 'app' && b.t === 'app') {
+    return sameTerm(a.fn, b.fn, l, r) && sameTerm(a.arg, b.arg, l, r);
+  }
+  if (a.t === 'const' && b.t === 'const') {
+    return (
+      a.name === b.name &&
+      a.args.length === b.args.length &&
+      a.args.every((x, i) => sameTerm(x, b.args[i], l, r))
+    );
+  }
+  if (a.t === 'lam' && b.t === 'lam') {
+    return (
+      sameTerm(a.type, b.type, l, r) &&
+      sameTerm(a.body, b.body, { name: a.param, up: l }, { name: b.param, up: r })
+    );
+  }
+  if (a.t === 'pi' && b.t === 'pi') {
+    return (
+      sameTerm(a.from, b.from, l, r) &&
+      sameTerm(a.to, b.to, { name: a.param, up: l }, { name: b.param, up: r })
+    );
+  }
+  return false;
+}
+
+/**
+ * A term as plain text, for an error message, written the way it would be written by hand.
+ *
+ * Brackets go only where the reading would change: a binder is loosest, then the arrow,
+ * then application. An annotation is written one step in, so an arrow in one stands bare
+ * and a binder in one is bracketed, which is also what the parser asks for.
+ *
+ * @param prec 0 admits a binder, 1 an arrow, 2 an application, 3 an atom only
+ */
+export function showTerm(t: Term, prec = 0): string {
+  const wrap = (s: string, at: number) => (prec > at ? `(${s})` : s);
   switch (t.t) {
+    case 'sort':
+      return t.s;
     case 'var':
-      return into;
-    case 'type':
-      for (const n of freeTypes(t.type)) if (!bound.includes(n)) into.add(n);
-      return into;
-    case 'app':
-      freeTypesIn(t.fn, into, bound);
-      return freeTypesIn(t.arg, into, bound);
+      return t.name;
     case 'const':
-      for (const a of t.args) freeTypesIn(a, into, bound);
-      return into;
+      return `@${t.name}(${t.args.map((a) => showTerm(a)).join(', ')})`;
+    case 'app':
+      return wrap(`${showTerm(t.fn, 2)} ${showTerm(t.arg, 3)}`, 2);
     case 'lam':
-      for (const n of freeTypes(t.type)) if (!bound.includes(n)) into.add(n);
-      return freeTypesIn(t.body, into, isStar(t.type) ? [...bound, t.param] : bound);
+      return wrap(`\\${t.param} : ${showTerm(t.type, 1)} ${showTerm(t.body)}`, 0);
+    case 'pi':
+      // Written the way the author would write it, since this is what an error message holds.
+      return wrap(
+        isArrow(t)
+          ? `${showTerm(t.from, 2)} -> ${showTerm(t.to, 1)}`
+          : `&${t.param} : ${showTerm(t.from, 1)} ${showTerm(t.to)}`,
+        isArrow(t) ? 1 : 0,
+      );
   }
 }
 
 /**
- * `t[X₁ := A₁, …]` through everything in a term that is a type: its annotations and the
- * types standing in it as arguments.
+ * Unfold a constant from Δ, or nothing if it is an axiom, faulty, or of the wrong arity.
  *
- * All at once, for the same reason the term substitution is: a call can take two types and
- * swap them, and doing that in turn would put the first one's answer into the second.
+ * Shared by the weak and the strong steps, because a constant is a redex on the same footing
+ * in both: what changes is only whether anything *inside* a stuck one is touched.
  */
-export function substTypesIn(t: Term, into: Map<string, Type>): Term {
-  if (into.size === 0) return t;
+const unfold = (name: string, args: Term[], delta: Delta): Term | undefined => {
+  const def = delta[name];
+  // An ill-typed definition never unfolds, so nothing it would have put in the term can
+  // reach anywhere. It is inert on exactly the footing an axiom is.
+  if (!def || def.faulty || !def.body || def.params.length !== args.length) return undefined;
+  return substMany(def.body, new Map(def.params.map((p, i) => [p.name, args[i]])));
+};
+
+/**
+ * One **weak** step: contract a head redex, never under a binder and never inside an
+ * argument. `undefined` when the term is already in weak-head normal form.
+ *
+ * This is what conversion asks for. A `&` or a `\` is already a head, so it is left alone —
+ * even when its annotation or its body still holds a redex — and a stuck constant keeps the
+ * arguments it was given. Only the spine is walked: an application contracts when its
+ * function has become a lambda, and otherwise the function is reduced one weak step.
+ */
+export function weakOnce(t: Term, delta: Delta = {}, bound: string[] = []): Term | undefined {
   switch (t.t) {
+    case 'sort':
+    case 'lam':
+    case 'pi':
+      return undefined;
     case 'var':
-      return t;
-    case 'type':
-      return ty(substTypes(t.type, into));
-    case 'app':
-      return app(substTypesIn(t.fn, into), substTypesIn(t.arg, into));
-    case 'const':
-      return con(
-        t.name,
-        t.args.map((a) => substTypesIn(a, into)),
-      );
-    case 'lam': {
-      const type = substTypes(t.type, into);
-      // Only a `*` binder binds a type name, so only it can shadow or capture one.
-      if (!isStar(t.type)) return lam(t.param, type, substTypesIn(t.body, into));
-      const live = new Map(into);
-      live.delete(t.param);
-      if (live.size === 0) return t;
-
-      const incoming = new Set<string>();
-      for (const a of live.values()) freeTypes(a, incoming);
-      if (!incoming.has(t.param)) return lam(t.param, type, substTypesIn(t.body, live));
-
-      // The binder would catch a name going in, so move the binder aside first.
-      const taken = freeTypesIn(t.body, incoming);
-      const renamed = freshName(t.param, taken);
-      const moved = substTypesIn(t.body, new Map([[t.param, { k: 'base', name: renamed }]]));
-      return lam(renamed, type, substTypesIn(moved, live));
+      return bound.includes(t.name) ? undefined : unfold(t.name, [], delta);
+    case 'app': {
+      if (t.fn.t === 'lam') return subst(t.fn.body, t.fn.param, t.arg);
+      const fn = weakOnce(t.fn, delta, bound);
+      return fn && app(fn, t.arg);
     }
+    case 'const':
+      return unfold(t.name, t.args, delta);
   }
 }
+
+/** Reduce to a weak-head normal form: far enough to see the outer constructor. */
+export function weak(t: Term, delta: Delta = {}, maxSteps = 500): Term {
+  let here = t;
+  for (let i = 0; i < maxSteps; i++) {
+    const next = weakOnce(here, delta);
+    if (!next) return here;
+    here = next;
+  }
+  return here;
+}
+
+/** @deprecated Prefer `weak`; kept as the name the checker used first. */
+export const whnf = weak;
 
 /**
  * One step, beta or delta, leftmost-outermost, or `undefined` when the term is in normal
  * form.
  *
- * Normal order is the strategy that reaches a normal form whenever one exists. In the simply
- * typed calculus every well-typed term has one, so a derivation that type-checks is going to
- * finish; the order still matters for which normal form the steps pass through. It reduces
- * under a lambda too, which is why `\x : A (\y : A y) x` takes a step rather than counting
- * as done.
+ * Normal order is the strategy that reaches a normal form whenever one exists. In λω every
+ * well-typed term has one, so a derivation that type-checks is going to finish; the order
+ * still matters for which normal form the steps pass through. It reduces under a binder and
+ * into an annotation too, since a type can hold a redex now and an unreduced one would show
+ * — that is what the derivation's left column asks for, and it is more than conversion needs.
  *
  * A constant is a redex on the same footing as an application of a lambda, so it unfolds
  * before anything inside its own arguments is touched. An **axiom** has no body, so it never
  * unfolds and sits in a normal form exactly like a free variable — which is the whole point
  * of declaring one.
  */
-export function reduceOnce(t: Term, delta: Delta = {}): Term | undefined {
+export function reduceOnce(t: Term, delta: Delta = {}, bound: string[] = []): Term | undefined {
   switch (t.t) {
-    case 'var':
-    case 'type':
+    case 'sort':
       return undefined;
-    case 'lam': {
-      const body = reduceOnce(t.body, delta);
-      return body && lam(t.param, t.type, body);
+    // A name a binder opened stands for itself, whatever is defined further out.
+    case 'var':
+      return bound.includes(t.name) ? undefined : unfold(t.name, [], delta);
+    case 'lam':
+    case 'pi': {
+      const annot = reduceOnce(t.t === 'lam' ? t.type : t.from, delta, bound);
+      if (annot) return t.t === 'lam' ? lam(t.param, annot, t.body) : pi(t.param, annot, t.to);
+      const inner = reduceOnce(t.t === 'lam' ? t.body : t.to, delta, [...bound, t.param]);
+      if (!inner) return undefined;
+      return t.t === 'lam' ? lam(t.param, t.type, inner) : pi(t.param, t.from, inner);
     }
     case 'app': {
-      // A binder over a type takes a type, and what it does with it is put it into the
-      // annotations of its body. Everything else about the step is the same step.
-      if (t.fn.t === 'lam' && isTypeBinder(t.fn)) {
-        if (t.arg.t === 'type') return substTypesIn(t.fn.body, new Map([[t.fn.param, t.arg.type]]));
-      } else if (t.fn.t === 'lam') return subst(t.fn.body, t.fn.param, t.arg);
-      const fn = reduceOnce(t.fn, delta);
+      if (t.fn.t === 'lam') return subst(t.fn.body, t.fn.param, t.arg);
+      const fn = reduceOnce(t.fn, delta, bound);
       if (fn) return app(fn, t.arg);
-      const arg = reduceOnce(t.arg, delta);
+      const arg = reduceOnce(t.arg, delta, bound);
       return arg && app(t.fn, arg);
     }
     case 'const': {
-      const def = delta[t.name];
-      // An ill-typed definition never unfolds, so nothing it would have put in the term can
-      // reach anywhere. It is inert on exactly the footing an axiom is.
-      if (def?.sort === 'term' && !def.faulty && def.body && def.params.length === t.args.length) {
-        // A param annotated `*` took a type, and a type goes into the annotations of the
-        // body rather than into its variables. Both kinds go in at once, for the same
-        // reason: a call can take two of either and swap them.
-        const terms = new Map<string, Term>();
-        const types = new Map<string, Type>();
-        def.params.forEach((p, i) => {
-          const arg = t.args[i];
-          if (isStar(p.type) && arg.t === 'type') types.set(p.name, arg.type);
-          else terms.set(p.name, arg);
-        });
-        return substMany(substTypesIn(def.body, types), terms);
-      }
+      const done = unfold(t.name, t.args, delta);
+      if (done) return done;
       for (let i = 0; i < t.args.length; i++) {
-        const arg = reduceOnce(t.args[i], delta);
+        const arg = reduceOnce(t.args[i], delta, bound);
         if (arg) return con(t.name, t.args.map((a, j) => (j === i ? arg : a)));
       }
       return undefined;
@@ -370,20 +515,23 @@ export function reduceOnce(t: Term, delta: Delta = {}): Term | undefined {
  * A path to a subterm, as indices into the children a node has.
  *
  * The children are the premises the typing rules take, in the order they take them: a
- * lambda has its body, an application has its function and then its argument, a call has
- * its arguments. So a path through a `Deriv` and a path through the `Term` it is about are
- * the same path, which is what lets the derivation point at the term it is derived from.
+ * lambda has its body, a `&` has what it ranges over and then its body, an application has
+ * its function and then its argument, a call has its arguments. So a path through a `Deriv`
+ * and a path through the `Term` it is about are the same path, which is what lets the
+ * derivation point at the term it is derived from.
  */
 export type Path = number[];
 
 const childOf = (t: Term, i: number): Term | undefined =>
   t.t === 'lam' ? (i === 0 ? t.body : undefined)
+  : t.t === 'pi' ? (i === 0 ? t.from : i === 1 ? t.to : undefined)
   : t.t === 'app' ? (i === 0 ? t.fn : i === 1 ? t.arg : undefined)
   : t.t === 'const' ? t.args[i]
   : undefined;
 
 const withChild = (t: Term, i: number, c: Term): Term =>
   t.t === 'lam' ? lam(t.param, t.type, c)
+  : t.t === 'pi' ? (i === 0 ? pi(t.param, c, t.to) : pi(t.param, t.from, c))
   : t.t === 'app' ? (i === 0 ? app(c, t.arg) : app(t.fn, c))
   : t.t === 'const' ? con(t.name, t.args.map((a, j) => (j === i ? c : a)))
   : t;
@@ -409,10 +557,10 @@ export function replaceAt(t: Term, path: Path, by: Term): Term {
 /**
  * Reduce to a normal form.
  *
- * In the simply typed calculus this terminates, which is what lets a term be reduced where
- * it is written rather than a step at a time in the browser. Strong normalisation says a
- * well-typed term stops; it says nothing about how long it takes or how large it gets on
- * the way, so two bounds remain, and `cut` says whether one was hit.
+ * In λω this terminates, which is what lets a term be reduced where it is written rather
+ * than a step at a time in the browser. Strong normalisation says a well-typed term stops;
+ * it says nothing about how long it takes or how large it gets on the way, so two bounds
+ * remain, and `cut` says whether one was hit.
  */
 export function normalForm(
   t: Term,
@@ -431,12 +579,88 @@ export function normalForm(
   return { term: here, cut: true };
 }
 
+/**
+ * A pair of subterms (form) has decided must still be converted, under the binders open
+ * over each side.
+ */
+export interface ConvGoal {
+  a: Term;
+  b: Term;
+  l: Bound;
+  r: Bound;
+}
+
+/**
+ * Whether two weak-head normal forms share an outer **form**, and if so the subterms that
+ * still have to convert.
+ *
+ * This is the structural half of conversion: same constructor, then the pieces. A binder
+ * extends the bound lists so the names it opens compare by depth rather than by spelling;
+ * a stuck constant compares its arguments; an application compares its function and its
+ * argument. No reduction happens here — that is (weak)'s job — so two sides that only
+ * agree after a further step are handed back as goals for (conv) to weak again.
+ */
+export function form(a: Term, b: Term, l: Bound = undefined, r: Bound = undefined): ConvGoal[] | undefined {
+  if (a.t === 'sort' && b.t === 'sort') return a.s === b.s ? [] : undefined;
+  if (a.t === 'var' && b.t === 'var') {
+    const i = boundAt(l, a.name);
+    const j = boundAt(r, b.name);
+    return (i === undefined && j === undefined ? a.name === b.name : i === j) ? [] : undefined;
+  }
+  if (a.t === 'app' && b.t === 'app') {
+    return [
+      { a: a.fn, b: b.fn, l, r },
+      { a: a.arg, b: b.arg, l, r },
+    ];
+  }
+  if (a.t === 'const' && b.t === 'const') {
+    if (a.name !== b.name || a.args.length !== b.args.length) return undefined;
+    return a.args.map((arg, i) => ({ a: arg, b: b.args[i], l, r }));
+  }
+  if (a.t === 'lam' && b.t === 'lam') {
+    return [
+      { a: a.type, b: b.type, l, r },
+      { a: a.body, b: b.body, l: { name: a.param, up: l }, r: { name: b.param, up: r } },
+    ];
+  }
+  if (a.t === 'pi' && b.t === 'pi') {
+    return [
+      { a: a.from, b: b.from, l, r },
+      { a: a.to, b: b.to, l: { name: a.param, up: l }, r: { name: b.param, up: r } },
+    ];
+  }
+  return undefined;
+}
+
+/**
+ * Definitional equality: (weak) both sides, match their (form), (conv) the pieces.
+ *
+ * With operators in the language a type can be written as a redex, so `(\X : * X) Nat` and
+ * `Nat` are one type written two ways. Weak-head reduction is enough to see that, and is
+ * what keeps conversion from walking under every binder of a large type that was never
+ * asked about. λω is strongly normalising, so the loop terminates on well-typed sides.
+ */
+export function conv(
+  a: Term,
+  b: Term,
+  delta: Delta = {},
+  l: Bound = undefined,
+  r: Bound = undefined,
+): boolean {
+  if (sameTerm(a, b, l, r)) return true;
+  const left = weak(a, delta);
+  const right = weak(b, delta);
+  if (sameTerm(left, right, l, r)) return true;
+  const goals = form(left, right, l, r);
+  if (!goals) return false;
+  return goals.every((g) => conv(g.a, g.b, delta, g.l, g.r));
+}
+
+/** @deprecated Prefer `conv`; the name the checker used first. */
+export const convertible = conv;
+
 /** The same term with the subterm at `path` reduced as far as it goes. */
-export function normaliseAt(
-  t: Term,
-  path: Path,
-  delta: Delta,
-): { term: Term; cut: boolean } {
+export function normaliseAt(t: Term, path: Path, delta: Delta): { term: Term; cut: boolean } {
   const here = at(t, path);
   if (!here) return { term: t, cut: false };
   const { term, cut } = normalForm(here, delta);
@@ -446,62 +670,142 @@ export function normaliseAt(
 // -- the concrete syntax ---------------------------------------------------------------------
 
 /** Where a term ran out, for an error message: after the `=`, inside brackets, after a `\`. */
-type Where = 'term' | 'brackets' | 'lambda' | 'argument';
+type Where = 'term' | 'brackets' | 'lambda' | 'argument' | 'annotation';
 
 const EMPTY: Record<Where, [string, string]> = {
   term: ['A term line with no term on it', 'Write a term after the "=", as in "= \\x x"'],
   brackets: ['Nothing between the brackets', 'Write a term inside them, or delete them'],
   lambda: ['A binder with nothing to bind over', 'Write the body after it, as in "\\x : Nat x"'],
   argument: ['An argument with nothing in it', 'Write a term in it, or take the comma out'],
+  annotation: ['A ":" with no type after it', 'Write the type after it, as in ": Nat" or ": Nat -> Nat"'],
 };
 
 const count = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`;
 
+/**
+ * One recursive descent over one grammar, with one thing to settle that the grammar does not:
+ * where an annotation stops.
+ *
+ * `\x : Nat f x` has to read `Nat` as the type and `f x` as the body, and with juxtaposition
+ * at both levels there is nothing in the shape to say so. What says so is that a type is
+ * made of names that were *declared* or *bound* as types, and nothing here is inferred, so
+ * by the time a name is read it is already settled which it is. An annotation therefore
+ * takes a word only while the next one could start a type, and stops at the first that
+ * cannot — which is where the body begins.
+ *
+ * A `\` cannot start one, so a lambda after an annotation is the body rather than more of
+ * the type. Inside brackets it can, because a bracket says where it ends by itself.
+ */
 class TermParser {
   private i = 0;
+  /** Names standing for types here, with their kinds: the line's params, then the binders. */
+  private readonly kinds = new Map<string, Type>();
+  /** Names a binder over a term has taken over, so that they are not types any more. */
+  private readonly shadowed = new Set<string>();
+  /** Whether what is being read is an annotation, which is what stops it early. */
+  private annot = false;
 
   constructor(
     private readonly toks: Token[],
     private readonly at: Token | undefined,
     private readonly ctx: Context | undefined,
-    types: ReadonlySet<string> = new Set(),
+    kinds: Kinds = new Map(),
   ) {
-    for (const name of types) this.bound.add(name);
+    for (const [name, kind] of kinds) this.kinds.set(name, kind);
   }
-
-  /** The type variables in scope here: the line's own, and those binders have opened. */
-  private readonly bound = new Set<string>();
 
   /**
-   * A name is a type when some `@Name : *` declared it, or a binder here opened it.
-   * Unchecked without a context, which is also when nothing can be told apart by it.
+   * Whether an annotation has to be one: with no context nothing can be told apart, so
+   * nothing is checked and nothing is greedy either.
    */
-  private get known(): KnownType | undefined {
-    const ctx = this.ctx;
-    return withBound(ctx && ((name: string) => ctx.get(name)?.sort === 'type'), this.bound);
+  private get strict(): boolean {
+    return this.annot && this.ctx !== undefined;
   }
 
+  /** The kind a name stands at, if it stands for a type at all. */
+  private kindOf(name: string): Type | undefined {
+    if (this.shadowed.has(name)) return undefined;
+    const here = this.kinds.get(name);
+    if (here) return here;
+    const def = this.ctx?.get(name);
+    return def && def.params.length === 0 && isKind(def.type) ? def.type : undefined;
+  }
+
+  /** A name is a type when a binder here opened it, or a definition declares one. */
   private isType(name: string): boolean {
-    return this.known?.(name) ?? false;
+    return this.ctx !== undefined && this.kindOf(name) !== undefined;
   }
 
   /**
-   * Whether what starts at `i` is a type rather than a term.
+   * How many arguments the word at `i` may take, which is what says where an application
+   * inside an annotation stops. A kind is written out like everything else, so this is
+   * counted rather than worked out: `F` of kind `* -> *` takes one and no more.
    *
-   * This is what reads `f Nat` as an instantiation and `f x` as an application, and it can
-   * be decided by looking at one token because nothing is inferred: a name is a type by the
-   * time it is read here, or it is not one at all. A bracket is decided by what it opens,
-   * which is enough, since every type starts with a name, a bracket or a `&`.
-   *
-   * A `*` is deliberately not one. It is a sort, and there is nothing to instantiate at it,
-   * so letting it through here would only turn a clear error into an obscure one.
+   * Anything that is not a name has no kind written anywhere, so it takes what it can get.
    */
-  private startsType(i: number): boolean {
+  private arityAt(i: number): number {
+    const t = this.toks[i];
+    if (t?.kind === 'star') return 0;
+    if (t?.kind === 'iden' || t?.kind === 'const') {
+      const kind = this.kindOf(t.value);
+      return kind ? arityOf(kind) : 0;
+    }
+    return Infinity;
+  }
+
+  /**
+   * Whether what starts at `i` could be a type, which is what decides where an annotation
+   * stops. A bracket is decided by what it opens, and a binder only inside one.
+   */
+  private startsType(i: number, bracketed = false): boolean {
     const t = this.toks[i];
     if (!t) return false;
-    if (t.kind === 'all') return true;
-    if (t.kind === 'iden') return this.isType(t.value);
-    return t.kind === 'open' && this.startsType(i + 1);
+    switch (t.kind) {
+      case 'all':
+      case 'star':
+        return true;
+      case 'lambda':
+        return bracketed;
+      case 'iden':
+        return this.isType(t.value);
+      case 'const':
+        return this.isType(t.value);
+      case 'open':
+        return this.startsType(i + 1, true);
+      default:
+        return false;
+    }
+  }
+
+  /** Read something with the annotation rule on or off, and put it back as it was. */
+  private scoped<T>(annot: boolean, f: () => T): T {
+    const was = this.annot;
+    this.annot = annot;
+    try {
+      return f();
+    } finally {
+      this.annot = was;
+    }
+  }
+
+  /** Read something with `name` standing for what `type` makes it, and then not. */
+  private under<T>(name: string, type: Term | undefined, f: () => T): T {
+    const had = { kind: this.kinds.get(name), shadow: this.shadowed.has(name) };
+    if (type && isKind(type)) {
+      this.kinds.set(name, type);
+      this.shadowed.delete(name);
+    } else {
+      this.shadowed.add(name);
+      this.kinds.delete(name);
+    }
+    try {
+      return f();
+    } finally {
+      this.kinds.delete(name);
+      this.shadowed.delete(name);
+      if (had.kind) this.kinds.set(name, had.kind);
+      if (had.shadow) this.shadowed.add(name);
+    }
   }
 
   parse(): Term {
@@ -517,12 +821,38 @@ class TermParser {
     return term;
   }
 
-  /** Words up to the end of the context, folded left: `f g x` is `(f g) x`. */
+  /** Application, and then the arrows over it. `->` groups to the right. */
   private sequence(what: Where, at: Token | undefined): Term {
+    const left = this.application(what, at);
+    const next = this.toks[this.i];
+    if (next?.kind !== 'arrow') return left;
+    this.i++;
+    return arrow(left, this.sequence(what, next));
+  }
+
+  /** Words up to the end of the context, folded left: `f g x` is `(f g) x`. */
+  private application(what: Where, at: Token | undefined): Term {
     const parts: Term[] = [];
+    let cap = Infinity;
     while (this.i < this.toks.length) {
       const kind = this.toks[this.i].kind;
-      if (kind === 'close' || kind === 'comma') break;
+      if (kind === 'close' || kind === 'comma' || kind === 'arrow') break;
+      // An annotation takes the arguments its head's kind says it takes and no more, and
+      // stops at a word that could not be one. What is left is where the body begins.
+      if (this.annot && parts.length > 0 && (parts.length > cap || !this.startsType(this.i))) break;
+      // A name gets as far as `atom`, which has more to say about one than this does.
+      if (this.strict && parts.length === 0 && this.toks[this.i].kind !== 'iden' && !this.startsType(this.i)) {
+        const t = this.toks[this.i];
+        throw new ScrollError(
+          E.BAD_TYPE,
+          `"${t.value}" is not a type`,
+          t.line,
+          columnOf(t),
+          t.end + 1,
+          'A type is a declared name, an arrow, a "&" over a type or a term, or "*"',
+        );
+      }
+      if (parts.length === 0) cap = this.arityAt(this.i);
       parts.push(this.atom());
     }
     if (parts.length === 0) {
@@ -533,7 +863,28 @@ class TermParser {
     return parts.reduce(app);
   }
 
-  /** That a call names a term constant in scope, and takes as many arguments as it has params. */
+  /** The `: type` on a binder, with the name it binds shadowed: nothing annotates itself. */
+  private binding(name: string, sigil: Token): Term {
+    const colon = this.toks[this.i];
+    if (colon?.kind !== 'colon') {
+      const [message, hint] =
+        sigil.kind === 'all'
+          ? [`"&${name}" with no type after it`, `Write what it ranges over, as in "&${name} : * ..." over a type, or "&${name} : Nat ..." over a term`]
+          : [`The binder "${name}" has no type on it`, `Write it as "\\${name} : Nat", since nothing in the language is inferred`];
+      throw new ScrollError(
+        sigil.kind === 'all' ? E.BAD_TYPE : E.MISSING_TYPE,
+        message,
+        sigil.line,
+        columnOf(sigil),
+        sigil.end + 1,
+        hint,
+      );
+    }
+    this.i++;
+    return this.under(name, undefined, () => this.scoped(true, () => this.sequence('annotation', colon)));
+  }
+
+  /** That a call names a constant in scope, and takes as many arguments as it has params. */
   private check(at: Token, got: number) {
     if (!this.ctx) return;
     const def = this.ctx.get(at.value);
@@ -547,14 +898,14 @@ class TermParser {
         `Define it above with "@${at.value} : <type>", or spell the name as it was defined`,
       );
     }
-    if (def.sort === 'type') {
+    if (def.params.length === 0 && isKind(def.type)) {
       throw new ScrollError(
         E.WRONG_SORT,
-        `"@${at.value}" is a type, and a term is what belongs here`,
+        `"@${at.value}" is a type, and a type is written as its name`,
         at.line,
         columnOf(at),
         at.end + 1,
-        `Use "${at.value}" after a ":" to give something that type`,
+        `Write it as "${at.value}", with no brackets after it`,
       );
     }
     const want = def.params.length;
@@ -583,7 +934,7 @@ class TermParser {
     }
     const out: Term[] = [];
     for (;;) {
-      out.push(this.sequence('argument', this.toks[this.i] ?? open));
+      out.push(this.scoped(false, () => this.sequence('argument', this.toks[this.i] ?? open)));
       const next = this.toks[this.i];
       if (next?.kind === 'comma') {
         this.i++;
@@ -605,20 +956,29 @@ class TermParser {
 
   private atom(): Term {
     const t = this.toks[this.i];
-    if (this.startsType(this.i)) {
-      // Greedy, as an annotation is: `f Nat -> Nat` takes the whole arrow, there being no
-      // other reading of an arrow inside a term.
-      const { type, next } = parseTypeAt(this.toks, this.i, t, this.known);
-      this.i = next;
-      return ty(type);
-    }
     switch (t.kind) {
-      case 'iden':
+      case 'star':
         this.i++;
+        return STAR;
+      case 'iden': {
+        this.i++;
+        // In an annotation a name has to be one somebody declared, which is what catches a
+        // misspelt type — and what lets a line that was never a term line fall back to prose.
+        if (this.strict && !this.isType(t.value)) {
+          throw new ScrollError(
+            E.UNKNOWN_TYPE,
+            `"${t.value}" is not a type anything in scope declares`,
+            t.line,
+            columnOf(t),
+            t.end + 1,
+            `Declare it above with "@${t.value} : *", or spell the name as it was declared`,
+          );
+        }
         return v(t.value);
+      }
       case 'open': {
         this.i++;
-        const inner = this.sequence('brackets', t);
+        const inner = this.scoped(false, () => this.sequence('brackets', t));
         if (this.toks[this.i]?.kind !== 'close') {
           throw new ScrollError(
             E.UNCLOSED_GROUP,
@@ -631,28 +991,15 @@ class TermParser {
         this.i++;
         return inner;
       }
-      case 'lambda': {
+      case 'lambda':
+      case 'all': {
         this.i++;
-        const colon = this.toks[this.i];
-        if (colon?.kind !== 'colon') {
-          throw new ScrollError(
-            E.MISSING_TYPE,
-            `The binder "${t.value}" has no type on it`,
-            t.line,
-            columnOf(t),
-            t.end + 1,
-            `Write it as "\\${t.value} : Nat", since nothing in the language is inferred`,
-          );
-        }
-        const { type, next } = parseTypeAt(this.toks, this.i + 1, colon, this.known);
-        this.i = next;
-        // A binder over a type puts its name in scope as one, for its body and no further.
-        const opened = isStar(type) && !this.bound.has(t.value);
-        if (opened) this.bound.add(t.value);
-        // A binder's body is everything left in its context, so it runs as far right as it can.
-        const body = this.sequence('lambda', t);
-        if (opened) this.bound.delete(t.value);
-        return lam(t.value, type, body);
+        const type = this.binding(t.value, t);
+        // A binder's body is everything left in its context, so it runs as far right as it
+        // can — and inside an annotation that context is the annotation, which is what
+        // stops a `&` in one from reading on past the type it was written in.
+        const body = this.under(t.value, type, () => this.sequence('lambda', t));
+        return t.kind === 'lambda' ? lam(t.value, type, body) : pi(t.value, type, body);
       }
       case 'const': {
         const open = this.toks[this.i + 1];
@@ -678,28 +1025,47 @@ class TermParser {
           t.line,
           columnOf(t),
           t.end + 1,
-          'A term is made of names, brackets, application, "\\" binders, types and calls, and nothing else',
+          'A term is made of names, brackets, application, "\\" and "&" binders, "*" and calls',
         );
     }
   }
+
+  /** A type starting where the parser stands, stopping where it stops being one. */
+  type(from: number): { type: Type; next: number } {
+    this.i = from;
+    const at = this.toks[from - 1] ?? this.toks[from];
+    const type = this.scoped(true, () => this.sequence('annotation', at));
+    return { type, next: this.i };
+  }
 }
 
-/**
- * @param toks the tokens of a term line, the leading `=` already dropped
- * @param at   the `=` itself, to point at when the line turns out to hold no term
- */
 /**
  * A term, from the words after the `=`.
  *
  * `at` is what to point at when there is nothing there to parse. `ctx`, when given, is what
  * the constants in the term are checked against — a term line hands one over, so that a call
  * to something undefined is an error there, while prose mentioning `@Name` is only prose.
- * `types` are the type variables the line's own params opened, which are what let an
- * argument written in it be read as a type.
+ * `kinds` are the names the line's own params opened as types, with the kind each was
+ * opened at, which is what lets a word in the line be read as one.
  */
 export const parseTerm = (
   toks: Token[],
   at?: Token,
   ctx?: Context,
-  types?: ReadonlySet<string>,
-): Term => new TermParser(toks, at, ctx, types).parse();
+  kinds?: Kinds,
+): Term => new TermParser(toks, at, ctx, kinds).parse();
+
+/**
+ * A type starting at `toks[i]`, with the index of the first token past it.
+ *
+ * The type is taken as far right as it goes and stops at the first word that could not be
+ * part of one, which is what lets a type sit in front of a term with no bracket between
+ * them, as in `\x : Nat -> Nat f x`.
+ */
+export const parseTypeAt = (
+  toks: Token[],
+  i: number,
+  at: Token,
+  ctx?: Context,
+  kinds?: Kinds,
+): { type: Type; next: number } => new TermParser(toks, at, ctx, kinds).type(i);

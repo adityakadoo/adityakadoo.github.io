@@ -23,8 +23,7 @@
  */
 import katex from 'katex';
 import type { Derived, Rule } from './check';
-import type { Param, Path, Term } from './term';
-import type { Type } from './type';
+import { isArrow, isKind, isStar, type Param, type Path, type Term, type Type } from './term';
 
 /** Weight and slope over the three name rules. A type is italic, a constant bold. */
 export type Face = 'plain' | 'bold' | 'italic';
@@ -82,76 +81,84 @@ export function texOfName(name: string, face: Face = 'plain', lookup = false): s
 export const texOfSymbol = (name: string) => texOfName(name, 'plain', true);
 
 /**
- * A type. Arrows group rightwards, so only a domain that is itself an arrow needs brackets.
- * Every name in one is italic, which is what tells a type from a term beside it.
- *
- * The two readings of `&` are written apart, because they are different things. One over a
- * term is an arrow and its binder is dead, so it is written as the arrow it is; one over a
- * type is a `Π`, and since `*` is the only thing it could range over, the annotation is
- * left off and the name alone is enough.
- */
-export function texOfType(t: Type, right = false): string {
-  // Ordinary rather than binary, or KaTeX spaces it as though something were either side.
-  if (t.k === 'star') return '\\mathord{\\ast}';
-  if (t.k === 'base') return texOfName(t.name, 'italic');
-  if (t.k === 'all') {
-    // A `Π` runs to the end of its context, so anything to its left has to bracket it.
-    const s = `\\Pi ${texOfName(t.param, 'italic')}.${texOfType(t.body)}`;
-    return right ? `(${s})` : s;
-  }
-  const s = `${texOfType(t.from, true)} \\to ${texOfType(t.to)}`;
-  return right ? `(${s})` : s;
-}
-
-/**
  * How much of a term the derivation has settled, which is what decides how it is written.
  *
- * Both fields subtract something that has been said once already. A binder whose annotation
- * is in Γ does not carry it any more, and a constant whose type is known is a name rather
- * than a call waiting to be checked, so a nullary one drops its brackets. Writing either of
- * them twice is the repetition the two columns exist to remove.
+ * The first two subtract something that has been said once already. A binder whose
+ * annotation is in Γ does not carry it any more, and a constant whose type is known is a
+ * name rather than a call waiting to be checked, so a nullary one drops its brackets.
+ * Writing either of them twice is the repetition the two columns exist to remove.
+ *
+ * `types` is the other thing one grammar costs: a name no longer says what level it is at,
+ * so the set of names standing for types comes along and the face is read off it.
  */
 export interface Display {
   /** Binders whose annotation has moved into Γ, by path. */
   bare: ReadonlySet<string>;
   /** Constants whose type is settled. */
   known: ReadonlySet<string>;
+  /** Names standing for types, which are the ones set in italics. */
+  types: ReadonlySet<string>;
 }
 
 /**
- * A term, bracketed only where the reading would otherwise change. Application binds tighter
- * than a lambda and associates left, so `(\x : A x) y z` keeps one pair of brackets and
- * `\x : A f x` needs none.
+ * A term, bracketed only where the reading would otherwise change.
  *
- * @param prec 0 admits a lambda, 1 excludes it, 2 is an atom
- * @param d what has been settled; everything is written in full without it
+ * A binder is loosest, its body running to the end of whatever holds it; then the arrow,
+ * which groups to the right; then application, which groups to the left. So `(\x : A x) y z`
+ * keeps one pair of brackets, `\x : A f x` needs none, and only a domain that is itself an
+ * arrow gets a pair put round it.
+ *
+ * An annotation is written one step in, at the level that admits an arrow but not a binder:
+ * `\f : A -> B f` reads as everyone writes it, and `\f : (&X : * X) f` says where it ends.
+ *
+ * The two readings of `&` are written apart, because they are different things. One whose
+ * binder the body never uses is the arrow it has always been a way of writing; one the body
+ * uses is a `Π`, and its annotation is left off where it is `*`, since over a type there is
+ * nothing else it could be.
+ *
+ * @param prec 0 admits a binder, 1 an arrow, 2 an application, 3 an atom only
+ * @param d what has been settled; without it every name is a type, which is what printing
+ *          a type on its own wants
  * @param path where this subterm sits, which is how `d.bare` names a binder
  */
+const NONE: ReadonlySet<string> = new Set();
+
+const bareless = (d?: Display): Display | undefined => d && { ...d, bare: NONE };
+
 export function texOfTerm(t: Term, prec = 0, d?: Display, path: Path = []): string {
   const down = (i: number) => [...path, i];
+  const wrap = (s: string, at: number) => (prec > at ? `(${s})` : s);
+  const face = (name: string): Face => (!d || d.types.has(name) ? 'italic' : 'plain');
   switch (t.t) {
+    // Ordinary rather than binary, or KaTeX spaces it as though something were either side.
+    case 'sort':
+      // `$` is not in the grammar, but a derivation that reaches a kind still has to print
+      // the sort it has, and the author's name for that sort is the one that stuck.
+      return t.s === '*' ? '\\mathord{\\ast}' : '\\$';
     case 'var':
-      return texOfName(t.name);
-    // A type written where a term is: an argument a binder over a type was waiting for.
-    // It is already an atom or brackets itself, so it never needs any adding.
-    case 'type':
-      return texOfType(t.type, prec > 1);
+      return texOfName(t.name, face(t.name));
     case 'lam': {
-      const ann = d?.bare.has(path.join('.')) ? '' : `{:}${texOfType(t.type)}`;
-      const s = `\\lambda ${texOfName(t.param)}${ann}.${texOfTerm(t.body, 0, d, down(0))}`;
-      return prec > 0 ? `(${s})` : s;
+      // The annotation is not on the path, so it is written with none: the binders `bare`
+      // names are the ones in the term, and a path from here would land on the wrong one.
+      const ann = d?.bare.has(path.join('.')) ? '' : `{:}${texOfTerm(t.type, 1, bareless(d))}`;
+      return wrap(`\\lambda ${texOfName(t.param, face(t.param))}${ann}.${texOfTerm(t.body, 0, d, down(0))}`, 0);
+    }
+    case 'pi': {
+      if (isArrow(t)) {
+        return wrap(`${texOfTerm(t.from, 2, d, down(0))} \\to ${texOfTerm(t.to, 1, d, down(1))}`, 1);
+      }
+      const ann = isStar(t.from) ? '' : `{:}${texOfTerm(t.from, 1, d, down(0))}`;
+      return wrap(`\\Pi ${texOfName(t.param, 'italic')}${ann}.${texOfTerm(t.to, 0, d, down(1))}`, 0);
     }
     case 'const': {
-      const name = texOfName(t.name, 'bold');
+      const name = texOfName(t.name, d?.types.has(t.name) ? 'italic' : 'bold');
       // A settled constant of no arguments is a name, and a name takes no brackets. One
       // with arguments keeps them, which also keeps it an atom needing none around it.
       if (t.args.length === 0 && d?.known.has(t.name)) return name;
       return `${name}(${t.args.map((a, i) => texOfTerm(a, 0, d, down(i))).join(',\\,')})`;
     }
-    case 'app': {
-      const s = `${texOfTerm(t.fn, 1, d, down(0))}\\,${texOfTerm(t.arg, 2, d, down(1))}`;
-      return prec > 1 ? `(${s})` : s;
-    }
+    case 'app':
+      return wrap(`${texOfTerm(t.fn, 2, d, down(0))}\\,${texOfTerm(t.arg, 3, d, down(1))}`, 2);
   }
 }
 
@@ -169,7 +176,7 @@ const inline = (tex: string) =>
 
 /** The head of a definition: the constant and the type declared for it. */
 export const renderHead = (name: string, declared?: Type) =>
-  inline(texOfName(name, 'bold') + (declared ? ` : ${texOfType(declared)}` : ''));
+  inline(texOfName(name, 'bold') + (declared ? ` : ${texOfTerm(declared)}` : ''));
 
 /** Inline maths for a `\name` in prose. */
 export const renderName = (name: string) => inline(texOfSymbol(name));
@@ -178,13 +185,25 @@ export const renderName = (name: string) => inline(texOfSymbol(name));
 
 /** Γ, written out in full, because watching it grow is the point of showing the tree. */
 export const texOfCtx = (ctx: Param[]) =>
-  ctx.map((p) => `${texOfName(p.name)}{:}${texOfType(p.type)}`).join(',\\; ');
+  ctx.map((p) => `${texOfParam(p.name, p.type)}`).join(',\\; ');
+
+/** A name and its type, with the name set in the face its own type gives it. */
+const texOfParam = (name: string, type: Type) =>
+  `${texOfName(name, isKind(type) ? 'italic' : 'plain')}{:}${texOfTerm(type)}`;
 
 /** `Γ ⊢ M : σ`, with the type left off while it is still unknown. */
-export const texOfJudgement = (ctx: Param[], term: Term, type?: Type) =>
-  `${texOfCtx(ctx)} \\vdash ${texOfTerm(term)}${type ? ` : ${texOfType(type)}` : ''}`;
+export const texOfJudgement = (ctx: Param[], term: Term, d?: Display, type?: Type) =>
+  `${texOfCtx(ctx)} \\vdash ${texOfTerm(term, 0, d)}${type ? ` : ${texOfTerm(type)}` : ''}`;
 
-const RULE: Record<Rule, string> = { var: 'var', appl: 'appl', abst: 'abst', const: 'const' };
+const RULE: Record<Rule, string> = {
+  sort: 'sort',
+  var: 'var',
+  appl: 'appl',
+  abst: 'abst',
+  form: 'form',
+  const: 'const',
+  conv: 'conv',
+};
 
 /** The rule, in front of what it concluded, the way a reason is given before a claim. */
 const label = (rule: Rule) => `{\\scriptstyle(\\textit{${RULE[rule]}})}\\;\\;`;
@@ -202,12 +221,12 @@ export function texOfDerived(step: Derived, d: Display): string {
     case 'ctx':
       return `${label('var')}${texOfCtx(step.ctx)}`;
     case 'bind':
-      return `${label('var')}${texOfName(step.param.name)}{:}${texOfType(step.param.type)}`;
+      return `${label('var')}${texOfParam(step.param.name, step.param.type)}`;
     case 'typed':
       // Written from where it stands, so the binders `d` calls bare are the ones that are.
-      return `${label(step.rule)}${texOfTerm(step.term, 0, d, step.path)}{:}${texOfType(step.type)}`;
+      return `${label(step.rule)}${texOfTerm(step.term, 0, d, step.path)}{:}${texOfTerm(step.type)}`;
     case 'done':
-      return `${texOfTerm(step.term, 0, d)}{:}${texOfType(step.type)}`;
+      return `${texOfTerm(step.term, 0, d)}{:}${texOfTerm(step.type)}`;
   }
 }
 
@@ -215,5 +234,5 @@ export const renderDerived = (step: Derived, d: Display) => inline(texOfDerived(
 export const renderTerm = (t: Term, d: Display) => inline(texOfTerm(t, 0, d));
 
 /** The judgement on its own, with its type left off: a goal nothing has justified. */
-export const renderJudgement = (ctx: Param[], term: Term, type?: Type) =>
-  inline(texOfJudgement(ctx, term, type));
+export const renderJudgement = (ctx: Param[], term: Term, d?: Display, type?: Type) =>
+  inline(texOfJudgement(ctx, term, d, type));

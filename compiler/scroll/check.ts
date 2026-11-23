@@ -1,14 +1,33 @@
 /**
  * Type-checking, as a derivation rather than a verdict.
  *
- * The four rules. The first three are Barendregt's for λ→; the fourth is the one this
- * language adds, for a constant:
+ * The rules. Barendregt's for a pure type system, plus the one this language adds for a
+ * constant:
  *
- *   (var)    Γ ⊢ x : σ                              if x:σ ∈ Γ
- *   (appl)   Γ ⊢ M : σ→τ   Γ ⊢ N : σ   ⟹   Γ ⊢ M N : τ
- *   (abst)   Γ, x:σ ⊢ M : τ            ⟹   Γ ⊢ λx:σ.M : σ→τ
- *   (const)  Γ ⊢ a₁ : σ₁ … Γ ⊢ aₙ : σₙ ⟹   Γ ⊢ @F(a₁…aₙ) : τ
- *                                           if F was declared `: τ` with params p₁:σ₁ … pₙ:σₙ
+ *   (sort)   Γ ⊢ * : $
+ *   (var)    Γ ⊢ x : σ                                if x:σ ∈ Γ
+ *   (appl)   Γ ⊢ M : &x:σ.τ   Γ ⊢ N : σ    ⟹   Γ ⊢ M N : τ[x := N]
+ *   (abst)   Γ, x:σ ⊢ M : τ               ⟹   Γ ⊢ λx:σ.M : &x:σ.τ
+ *   (form)   Γ ⊢ σ : s₁   Γ, x:σ ⊢ τ : s₂ ⟹   Γ ⊢ &x:σ.τ : s₂
+ *   (conv)   Γ ⊢ M : σ    σ ≃ τ           ⟹   Γ ⊢ M : τ
+ *   (const)  Γ ⊢ a₁ : σ₁ … Γ ⊢ aₙ : σₙ    ⟹   Γ ⊢ @F(a₁…aₙ) : τ
+ *                                             if F was declared `: τ` with params p₁:σ₁ … pₙ:σₙ
+ *
+ * Conversion is the triple (weak), (form), (conv) in `term.ts`: both sides are reduced to
+ * weak-head normal form, their outer constructors are matched, and the pieces convert.
+ * Weakening is silent — Γ is a list the rules append to, so a judgement under a longer
+ * context needs no step of its own.
+ *
+ * One set of rules for every level, which is what a pure type system is. What a system of
+ * the λ-cube *is* is then the pairs of sorts (form) will take, and this one takes three:
+ *
+ *   (*,*)   a term from a term    `Nat -> Nat`
+ *   ($,*)   a term from a type    `ΠX.X -> X`
+ *   ($,$)   a type from a type    `* -> *`
+ *
+ * The fourth, (*,$), would be a type indexed by a term, which is a larger system again.
+ * Leaving it out is what keeps this λω: terms may depend on types and types on types, and
+ * nothing anywhere depends on a term.
  *
  * The point of returning a tree rather than a type is that the derivation is the thing a
  * reader is shown, so Γ growing as the checker goes under a binder is visible rather than
@@ -24,13 +43,37 @@
  * reader follows. A later entry shadows an earlier one of the same name, which is why it is
  * searched from the right.
  *
- * Plain data and plain functions, like `term.ts` and `type.ts`: this runs in the browser.
+ * Plain data and plain functions, like `term.ts`: this runs in the browser.
  */
 
-import { at, normaliseAt, type Delta, type Param, type Path, type Term } from './term';
-import { isStar, sameType, showType, substType, substTypes, STAR, type Type } from './type';
+import {
+  at,
+  conv,
+  isArrow,
+  isKind,
+  isSort,
+  levelOf,
+  normaliseAt,
+  pi,
+  sameTerm,
+  showTerm,
+  sortOf,
+  subst,
+  substMany,
+  weak,
+  BOX,
+  type Delta,
+  type Param,
+  type Path,
+  type Sort,
+  type Term,
+  type Type,
+} from './term';
 
-export type Rule = 'var' | 'appl' | 'abst' | 'const';
+export type Rule = 'sort' | 'var' | 'appl' | 'abst' | 'form' | 'const' | 'conv';
+
+/** The pairs of sorts a `&` may be built over, which is the whole of what λω is. */
+const BINDS: ReadonlySet<string> = new Set(['*,*', '$,*', '$,$']);
 
 /** One node: the judgement it concludes, the rule that concluded it, and what it rests on. */
 export interface Deriv {
@@ -91,12 +134,78 @@ export interface Line {
   bare: ReadonlySet<string>;
   /** Constants whose type is settled by this line. */
   known: ReadonlySet<string>;
+  /** Names standing for types, which is the face they are set in. */
+  types: ReadonlySet<string>;
 }
 
 export interface Trace {
   lines: Line[];
   /** A reduction somewhere hit a bound, so the term on the last line is not normal. */
   cut: boolean;
+}
+
+/** Every constant named in a term, however deep. */
+function constsIn(t: Term | undefined, into = new Set<string>()): Set<string> {
+  if (!t) return into;
+  switch (t.t) {
+    case 'lam':
+      constsIn(t.type, into);
+      constsIn(t.body, into);
+      break;
+    case 'pi':
+      constsIn(t.from, into);
+      constsIn(t.to, into);
+      break;
+    case 'app':
+      constsIn(t.fn, into);
+      constsIn(t.arg, into);
+      break;
+    case 'const':
+      into.add(t.name);
+      for (const a of t.args) constsIn(a, into);
+      break;
+  }
+  return into;
+}
+
+/**
+ * Every name standing for a type, anywhere this line can reach.
+ *
+ * One syntax means a name alone does not say which level it is at, and the face it is set
+ * in does: a type is italic where a term is upright. The answer is in the annotations and
+ * in Δ, so it is collected once and the renderer is handed the set.
+ */
+function typeNames(ctx: Param[], t: Term, delta: Delta, into = new Set<string>()): Set<string> {
+  for (const p of ctx) if (isKind(p.type)) into.add(p.name);
+  const walk = (x: Term) => {
+    switch (x.t) {
+      case 'lam':
+        if (isKind(x.type)) into.add(x.param);
+        walk(x.type);
+        walk(x.body);
+        break;
+      case 'pi':
+        if (isKind(x.from)) into.add(x.param);
+        walk(x.from);
+        walk(x.to);
+        break;
+      case 'app':
+        walk(x.fn);
+        walk(x.arg);
+        break;
+      case 'const':
+        for (const a of x.args) walk(a);
+        break;
+    }
+  };
+  walk(t);
+  // A name that arrives by unfolding was never written here, so Δ is read as well as the term.
+  for (const [name, def] of Object.entries(delta)) {
+    if (isKind(def.type)) into.add(name);
+    walk(def.type);
+    if (def.body) walk(def.body);
+  }
+  return into;
 }
 
 /**
@@ -117,33 +226,25 @@ export interface Trace {
  * line, or by the binder that put it there — so a line for it would repeat something the
  * reader has already been told. That is the whole of what the two columns are for.
  *
+ * Nor does anything standing above the root. A term's derivation says nothing about the
+ * types in it, for the same reason it says nothing about their sorts: a judgement one level
+ * up is a different judgement, and showing it here would interleave two derivations. The
+ * rule is the same at every level, so a type's own derivation leaves out the kinds in it.
+ *
  * The walk is leftmost-outermost, so the lines read in the order the term reads, and a
  * subterm is settled only once its own parts are.
  */
-/** Every constant named in a term, however deep. */
-function constsIn(t: Term | undefined, into = new Set<string>()): Set<string> {
-  if (!t) return into;
-  if (t.t === 'lam') constsIn(t.body, into);
-  if (t.t === 'app') {
-    constsIn(t.fn, into);
-    constsIn(t.arg, into);
-  }
-  if (t.t === 'const') {
-    into.add(t.name);
-    for (const a of t.args) constsIn(a, into);
-  }
-  return into;
-}
-
 export function trace(d: Deriv, delta: Delta): Trace {
   const lines: Line[] = [];
   const bare = new Set<string>();
   const known = new Set<string>();
+  const types = typeNames(d.ctx, d.term, delta);
+  const level = levelOf(d.type);
   let current = d.term;
   let cut = false;
 
   const line = (term: Term | undefined, step?: Derived) =>
-    lines.push({ term, step, bare: new Set(bare), known: new Set(known) });
+    lines.push({ term, step, bare: new Set(bare), known: new Set(known), types });
 
   line(current, d.ctx.length > 0 ? { k: 'ctx', ctx: d.ctx } : undefined);
 
@@ -154,11 +255,13 @@ export function trace(d: Deriv, delta: Delta): Trace {
     }
     node.premises.forEach((p, i) => visit(p, [...path, i], false));
 
-    // Neither says anything a line could carry: a variable's type came from Γ, and a type
-    // is not a term and has none.
-    if (node.term.t === 'var' || node.term.t === 'type') return;
-    const repeat = node.term.t === 'const' && known.has(node.term.name);
-    if (node.term.t === 'const') known.add(node.term.name);
+    // A variable's type came from Γ, and what stands above this derivation belongs to the
+    // one a level up. Neither says anything a line here could carry.
+    if (node.rule === 'var' || levelOf(node.type) > level) return;
+    // A definition written as a bare name is a constant like any other, and settles once.
+    const named = node.term.t === 'const' || node.rule === 'const' ? nameOf(node.term) : undefined;
+    const repeat = named !== undefined && known.has(named);
+    if (named !== undefined) known.add(named);
 
     // What the rule concluded about, as it stands now: its own parts are settled, it is not.
     const shown = at(current, path) ?? node.term;
@@ -193,14 +296,26 @@ export function trace(d: Deriv, delta: Delta): Trace {
   return { lines, cut };
 }
 
+const nameOf = (t: Term): string | undefined =>
+  t.t === 'const' || t.t === 'var' ? t.name : undefined;
+
+/**
+ * What the root of a derivation has to come out as.
+ *
+ * A type a definition declared, which is compared once the tree is complete; or `'type'`,
+ * which is a declared type being checked and asks only that it stand somewhere on the
+ * ladder. Nothing at all asks for a term, because a line with no type written over it is
+ * one, and `= Nat` is a type where a term belongs.
+ */
+export type Want = Type | 'type';
+
 /**
  * Derive a type for `term` under Γ.
  *
- * `expect`, when given, is the type a definition declared for its own body. It is compared
- * once the tree is complete, which is the last thing a descriptive definition has to get
- * right: the term it was defined by has to have the type it was declared with.
+ * `expect` is the last thing a descriptive definition has to get right: the term it was
+ * defined by has to have the type it was declared with.
  */
-export function check(ctx: Param[], term: Term, delta: Delta, expect?: Type): Checked {
+export function check(ctx: Param[], term: Term, delta: Delta, expect?: Want): Checked {
   let deriv: Deriv;
   try {
     deriv = infer(ctx, term, delta);
@@ -208,134 +323,194 @@ export function check(ctx: Param[], term: Term, delta: Delta, expect?: Type): Ch
     if (e instanceof Stuck) return { ok: false, fault: e.fault };
     throw e;
   }
-  // A type is allowed to stand inside a term, as the argument a `Π` is waiting for, but
-  // not to be the whole of one: `*` is its sort, and a term line is for terms.
-  if (isStar(deriv.type)) {
-    return { ok: false, fault: { message: 'this is a type, where a term belongs', ctx, term } };
+  if (expect === undefined || expect === 'type') {
+    // One grammar writes a type and a term alike, so what a line came out as is checked
+    // here rather than being read off its shape.
+    const level = levelOf(deriv.type);
+    if (expect === 'type' ? !isSort(deriv.type) : level > 0) {
+      const is = level === 2 ? 'a kind' : level === 1 ? 'a type' : 'a term';
+      const belongs = expect === 'type' ? 'a type belongs' : 'a term belongs';
+      return { ok: false, deriv, fault: { message: `this is ${is}, where ${belongs}`, ctx, term } };
+    }
+    return { ok: true, deriv };
   }
-  if (expect && !sameType(deriv.type, expect)) {
+  if (!conv(deriv.type, expect, delta)) {
     return {
       ok: false,
       deriv,
       fault: {
-        message: `declared ${showType(expect)}, but the term it is defined by has type ${showType(deriv.type)}`,
+        message: `declared ${showTerm(expect)}, but the term it is defined by has type ${showTerm(deriv.type)}`,
         ctx,
         term,
       },
     };
   }
+  // The body and the declaration may only agree up to conversion, so the last step says so.
+  if (!sameTerm(deriv.type, expect)) {
+    deriv = { rule: 'conv', ctx, term, type: expect, premises: [deriv] };
+  }
   return { ok: true, deriv };
+}
+
+/**
+ * Re-type a term at `want`, when what was derived converts to it.
+ *
+ * No step at all when the two are already the same writing: (conv) is only worth a line
+ * when something actually moved. The term is unchanged; only the type beside it is.
+ */
+function byConv(ctx: Param[], term: Term, got: Deriv, want: Type, delta: Delta, why: string): Deriv {
+  if (sameTerm(got.type, want)) return got;
+  if (!conv(got.type, want, delta)) stuck(ctx, term, why);
+  return { rule: 'conv', ctx, term, type: want, premises: [got] };
 }
 
 function infer(ctx: Param[], term: Term, delta: Delta): Deriv {
   switch (term.t) {
-    case 'var': {
-      const type = lookup(ctx, term.name);
-      if (!type) stuck(ctx, term, `"${term.name}" has no type in this context`);
-      if (isStar(type!)) {
-        stuck(ctx, term, `"${term.name}" is a type, and a term is what belongs here`);
-      }
-      return { rule: 'var', ctx, term, type: type!, premises: [] };
+    // `*` has a type and `$` has none: the ladder has to stop somewhere, and because it
+    // stops here nothing can be bound over `$`, which is what keeps this λω.
+    case 'sort': {
+      if (term.s === '$') stuck(ctx, term, 'this is the sort of a kind, and nothing is above it');
+      return { rule: 'sort', ctx, term, type: BOX, premises: [] };
     }
 
-    // A type is not a term and has no type: `*` is its sort, and a sort is not something
-    // anything here has. It stands in a term only as what a `Π` is waiting for, so (appl)
-    // reads it where it stands rather than asking for its type.
-    case 'type':
-      return { rule: 'var', ctx, term, type: STAR, premises: [] };
+    case 'var': {
+      const type = lookup(ctx, term.name);
+      if (type) return { rule: 'var', ctx, term, type, premises: [] };
+      // A bare name is a definition of no params as readily as a variable: that is how a
+      // declared type is written, and how a type operator is used.
+      const def = delta[term.name];
+      if (def && def.params.length === 0) {
+        if (def.faulty) {
+          stuck(ctx, term, `"${term.name}" does not have the type it declares, so it has none here`);
+        }
+        return { rule: 'const', ctx, term, type: def.type, premises: [] };
+      }
+      return stuck(ctx, term, `"${term.name}" has no type in this context`);
+    }
+
+    case 'pi': {
+      const from = infer(ctx, term.from, delta);
+      sortIn(ctx, term.from, from.type);
+      const inner = [...ctx, { name: term.param, type: term.from }];
+      const to = infer(inner, term.to, delta);
+      sortIn(inner, term.to, to.type);
+      const s = binds(ctx, term, sortOf(term.from), sortOf(term.to));
+      return { rule: 'form', ctx, term, type: { t: 'sort', s }, premises: [from, to] };
+    }
 
     case 'lam': {
-      // Γ, x:σ — appended, so it shadows an earlier x and reads left to right. A binder
-      // annotated `*` puts a type variable there instead, which is the whole difference.
+      // Γ, x:σ — appended, so it shadows an earlier x and reads left to right.
+      const annot = infer(ctx, term.type, delta);
+      sortIn(ctx, term.type, annot.type);
       const inner = [...ctx, { name: term.param, type: term.type }];
       const body = infer(inner, term.body, delta);
+      // The `&` it builds has to be one this system will take, which is the same condition
+      // (pi) applies: an abstraction and the type of one are formed by the same rule.
+      binds(ctx, term, sortOf(term.type), sortOf(body.type));
       return {
         rule: 'abst',
         ctx,
         term,
-        type: isStar(term.type)
-          ? { k: 'all', param: term.param, body: body.type }
-          : { k: 'arrow', from: term.type, to: body.type },
+        type: pi(term.param, term.type, body.type),
         premises: [body],
       };
     }
 
     case 'app': {
       const fn = infer(ctx, term.fn, delta);
-
-      // Over a type: what is applied has to be a `Π`, and what it is applied to has to be a
-      // type. Instantiating is substituting, and the result is the body with it put in.
-      if (term.arg.t === 'type') {
-        if (fn.type.k !== 'all') {
-          stuck(
-            ctx,
-            term.fn,
-            `this has type ${showType(fn.type)}, which is not a "&" over a type, so a type cannot be put in it`,
-          );
-        }
-        const over = fn.type as Extract<Type, { k: 'all' }>;
-        const arg = infer(ctx, term.arg, delta);
-        return {
-          rule: 'appl',
+      // The type has to *be* a `&`, which it may only be once it has been weakened to a
+      // head form: a type can be written as an operator applied to something now.
+      const over = weak(fn.type, delta);
+      if (over.t !== 'pi') {
+        return stuck(
           ctx,
-          term,
-          type: substType(over.body, over.param, term.arg.type),
-          premises: [fn, arg],
-        };
-      }
-
-      if (fn.type.k !== 'arrow') {
-        const why =
-          fn.type.k === 'all'
-            ? `this has type ${showType(fn.type)}, which wants a type before it wants a term`
-            : `this has type ${showType(fn.type)}, which is not a function, so it cannot be applied`;
-        stuck(ctx, term.fn, why);
-      }
-      const arrow = fn.type as Extract<Type, { k: 'arrow' }>;
-      const arg = infer(ctx, term.arg, delta);
-      if (!sameType(arg.type, arrow.from)) {
-        stuck(
-          ctx,
-          term.arg,
-          `this has type ${showType(arg.type)}, where an argument of type ${showType(arrow.from)} was wanted`,
+          term.fn,
+          `this has type ${showTerm(fn.type)}, which is not a function, so it cannot be applied`,
         );
       }
-      return { rule: 'appl', ctx, term, type: arrow.to, premises: [fn, arg] };
+      const fnAt = byConv(
+        ctx,
+        term.fn,
+        fn,
+        over,
+        delta,
+        `this has type ${showTerm(fn.type)}, which is not a function, so it cannot be applied`,
+      );
+      const arg = infer(ctx, term.arg, delta);
+      // A level apart is a different mistake from a type apart, and reads as one: what was
+      // handed over is not the wrong type so much as the wrong sort of thing.
+      const why = isKind(over.from)
+        ? `this is a term, where the type ${showTerm(over.from)} was wanted`
+        : isKind(arg.type)
+          ? `this is a type, where a term of type ${showTerm(over.from)} was wanted`
+          : `this has type ${showTerm(arg.type)}, where an argument of type ${showTerm(over.from)} was wanted`;
+      const argAt = byConv(ctx, term.arg, arg, over.from, delta, why);
+      // Substituting is what instantiating is; where the binder is dead it changes nothing,
+      // which is why an arrow needs no case of its own.
+      return {
+        rule: 'appl',
+        ctx,
+        term,
+        type: isArrow(over) ? over.to : subst(over.to, over.param, term.arg),
+        premises: [fnAt, argAt],
+      };
     }
 
     case 'const': {
       const def = delta[term.name];
-      if (!def || def.sort !== 'term') {
-        stuck(ctx, term, `"@${term.name}" has no type here`);
-      }
-      const d = def as Extract<typeof def, { sort: 'term' }>;
+      if (!def) return stuck(ctx, term, `"@${term.name}" has no type here`);
       // A definition that does not have the type it declared says nothing about the type of
       // a call to it, so the call is as stuck as the definition is. Reporting it here is what
       // keeps one bad definition from being spent in every term that calls it.
-      if (d.faulty) {
+      if (def.faulty) {
         stuck(ctx, term, `"@${term.name}" does not have the type it declares, so it has none here`);
       }
       const premises: Deriv[] = [];
-      // A param annotated `*` takes a type, and every param after it — and the declared
-      // type itself — may be written in terms of it. So what is put in is carried along,
-      // and each argument is checked against the param as the ones before it left it.
-      const put = new Map<string, Type>();
+      // A param may be written in terms of the ones before it, and so may the declared type,
+      // so what is put in is carried along and each argument is checked against the param as
+      // the ones before it left it.
+      const put = new Map<string, Term>();
       for (let i = 0; i < term.args.length; i++) {
         const arg = term.args[i];
         const got = infer(ctx, arg, delta);
-        const param = d.params[i];
-        const want = substTypes(param.type, put);
-        if (!sameType(got.type, want)) {
-          stuck(
+        const param = def.params[i];
+        const want = substMany(param.type, put);
+        premises.push(
+          byConv(
             ctx,
             arg,
-            `this has type ${showType(got.type)}, where "${param.name}" of "@${term.name}" is ${showType(want)}`,
-          );
-        }
-        if (arg.t === 'type') put.set(param.name, arg.type);
-        premises.push(got);
+            got,
+            want,
+            delta,
+            `this has type ${showTerm(got.type)}, where "${param.name}" of "@${term.name}" is ${showTerm(want)}`,
+          ),
+        );
+        put.set(param.name, arg);
       }
-      return { rule: 'const', ctx, term, type: substTypes(d.type, put), premises };
+      return { rule: 'const', ctx, term, type: substMany(def.type, put), premises };
     }
   }
+}
+
+/** That something written as a type is one: what it has has to be a sort. */
+function sortIn(ctx: Param[], term: Term, type: Type): void {
+  if (type.t !== 'sort') {
+    stuck(ctx, term, `this has type ${showTerm(type)}, so it is a term, where a type belongs`);
+  }
+}
+
+/**
+ * That a `&` over these two sorts is one this system builds.
+ *
+ * A sort of nothing is `$` standing where a type belongs, which is the top of the ladder
+ * being asked for something above it. The pair left out is (*,$), a type indexed by a term.
+ */
+function binds(ctx: Param[], term: Term, s1: Sort | undefined, s2: Sort | undefined): Sort {
+  if (!s1 || !s2) {
+    return stuck(ctx, term, 'this is the sort of a kind, and nothing is above it');
+  }
+  if (!BINDS.has(`${s1},${s2}`)) {
+    return stuck(ctx, term, 'this is a type that depends on a term, which is a larger system than this one');
+  }
+  return s2;
 }
