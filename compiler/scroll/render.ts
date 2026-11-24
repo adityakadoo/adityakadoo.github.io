@@ -6,32 +6,47 @@
  * in a `<section>`, and the rest is `<p>`, `<ul>`/`<li>` and `<blockquote>`.
  *
  * Text is always escaped, because no character in a line is markup. Only the four sigils
- * produce anything:
+ * produce anything, and each has a raw / code / maths reading the page's `data-term-view`
+ * picks — the same toggle termlines use:
  *
- *   @name  <strong>    #name  <u>    \name  the name as mathematics    &name  <code>
+ *   @name  bold (raw keeps the `@`)
+ *   #name  underline (raw keeps the `#`)
+ *   \name  maths / `<code>` / raw text with the `\`
+ *   &name  a translucent red highlight (raw keeps the `&`)
  *
  * Spacing is copied from the source, using the whitespace each token recorded in front of
  * itself, so a line reads back exactly as it was written.
  *
- * ## Derivations
+ * ## Termlines
  *
- * A term line renders as a block of display maths holding its typing derivation, flush
- * right, and then its reduction to a normal form, flush left. Both are worked out here and
- * neither moves afterwards: in the simply typed calculus every well-typed term reduces to
- * a normal form in finitely many steps, so there is nothing left for the page to do that
- * cannot be done once, at the cost of a few milliseconds a term.
+ * A term line is rendered three ways at once — raw, code, and maths — and the page's
+ * `data-term-view` chooses which is visible. Raw is a quote holding the input grammar; code
+ * is a C++/JS-like reading; maths is the KaTeX derivation. Each line's left is the term
+ * before the step on the right, with the active subterm marked.
  */
 import GithubSlugger from 'github-slugger';
 import type { Heading } from '../types';
 import type { Block, Document, ListItem } from './ast';
 import { check, trace } from './check';
 import {
+  htmlCode,
+  htmlRaw,
+  showCodeDerived,
+  showCodeHead,
+  showCodeJudgement,
+  showRawDerived,
+  showRawHead,
+  showRawJudgement,
+} from './print';
+import {
   renderDerived,
   renderHead,
   renderJudgement,
   renderName,
   renderTerm,
+  type Display,
 } from './tex';
+import type { Type } from './term';
 import type { Token } from './tokens';
 
 const ESC: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -42,19 +57,36 @@ export interface Rendered {
   headings: Heading[];
 }
 
+/** Three inline readings of one sigil; `data-term-view` shows one. */
+const sigilViews = (raw: string, code: string, math: string) =>
+  `<span class="prose-sigil">` +
+  `<span class="term-view term-view-raw">${raw}</span>` +
+  `<span class="term-view term-view-code">${code}</span>` +
+  `<span class="term-view term-view-math">${math}</span>` +
+  `</span>`;
+
 /** One word. Everything that is not a sigil is text, and text is only ever escaped. */
 function word(t: Token): string {
   switch (t.kind) {
-    case 'const':
-      return `<strong>${escapeHtml(t.value)}</strong>`;
-    case 'underline':
-      return `<u>${escapeHtml(t.value)}</u>`;
-    case 'lambda':
-      return renderName(t.value);
-    // A `&` binds in a type; in prose there is no type around it, so it is the name
-    // quoted as a piece of the language rather than set as mathematics.
-    case 'all':
-      return `<code>${escapeHtml(t.value)}</code>`;
+    case 'const': {
+      const name = escapeHtml(t.value);
+      return sigilViews(`<strong>@${name}</strong>`, `<strong>${name}</strong>`, `<strong>${name}</strong>`);
+    }
+    case 'underline': {
+      const name = escapeHtml(t.value);
+      return sigilViews(`<u>#${name}</u>`, `<u>${name}</u>`, `<u>${name}</u>`);
+    }
+    case 'lambda': {
+      const name = escapeHtml(t.value);
+      // Maths: KaTeX (and a command look-up). Code: inline code. Raw: the sigil kept.
+      return sigilViews(escapeHtml(`\\${t.value}`), `<code>${name}</code>`, renderName(t.value));
+    }
+    case 'all': {
+      const name = escapeHtml(t.value);
+      // A `&` in prose marks a phrase; raw keeps the sigil so the source is recoverable.
+      const mark = (s: string) => `<span class="prose-focus">${s}</span>`;
+      return sigilViews(mark(`&amp;${name}`), mark(name), mark(name));
+    }
     default:
       return escapeHtml(t.value);
   }
@@ -65,6 +97,28 @@ const words = (ws: Token[]) => ws.map((t, i) => (i === 0 ? '' : t.pre) + word(t)
 
 /** The same line as plain text, for a table of contents entry and for its slug. */
 const plain = (ws: Token[]) => ws.map((t, i) => (i === 0 ? '' : t.pre) + t.value).join('');
+
+/** One derivation line: term on the left, reason on the right. */
+const line = (term: string, step: string) =>
+  `<div class="derivation-line">` +
+  `<span class="derivation-term">${term}</span>` +
+  `<span class="derivation-reason">${step}</span>` +
+  `</div>`;
+
+/** A code-view line: muted body, focus in red, reason as a trailing comment. */
+const codeLine = (term: string, step: string) => {
+  if (!term && !step) return '';
+  if (!term) return `<div class="derivation-line"><span class="derivation-reason">${escapeHtml(step)}</span></div>`;
+  if (!step) {
+    return `<div class="derivation-line"><span class="derivation-term">${term}</span></div>`;
+  }
+  return (
+    `<div class="derivation-line">` +
+    `<span class="derivation-term">${term}</span>` +
+    `<span class="derivation-reason">${escapeHtml(step)}</span>` +
+    `</div>`
+  );
+};
 
 export function renderHtml(doc: Document): Rendered {
   const slugger = new GithubSlugger();
@@ -80,53 +134,106 @@ export function renderHtml(doc: Document): Rendered {
     return `<li>${words(it.words)}${body ? `\n${body}\n` : ''}</li>`;
   }
 
-  /** One line of a derivation: the term on the left, the reason for it on the right. */
-  const line = (term: string, step: string) =>
-    `<div class="derivation-line">` +
-    `<span class="derivation-term">${term}</span>` +
-    `<span class="derivation-reason">${step}</span>` +
-    `</div>`;
+  /**
+   * Build the three readings of one derivation from the same lines.
+   *
+   * Math keeps KaTeX; raw writes the input grammar into a quote; code writes the C++/JS
+   * reading in the same two columns. The fault, if any, is shared and always visible.
+   */
+  function views(opts: {
+    math: string[];
+    raw: string[];
+    code: string[];
+    fault?: string;
+    label: string;
+  }): string {
+    const fault = opts.fault
+      ? `<div class="derivation-fault">${escapeHtml(opts.fault)}</div>`
+      : '';
+    return (
+      `<div class="term-views" data-label="${escapeHtml(opts.label)}">\n` +
+      `<blockquote class="term-view term-view-raw derivation derivation-plain" aria-label="${escapeHtml(opts.label)} (raw)">\n` +
+      opts.raw.join('\n') +
+      (fault ? `\n${fault}` : '') +
+      `\n</blockquote>\n` +
+      `<div class="term-view term-view-code derivation derivation-code" aria-label="${escapeHtml(opts.label)} (code)">\n` +
+      opts.code.filter(Boolean).join('\n') +
+      (opts.fault ? `\n<div class="derivation-fault">${escapeHtml(opts.fault)}</div>` : '') +
+      `\n</div>\n` +
+      `<div class="term-view term-view-math derivation" role="math" aria-label="${escapeHtml(opts.label)}">\n` +
+      opts.math.join('\n') +
+      (fault ? `\n${fault}` : '') +
+      `\n</div>\n` +
+      `</div>`
+    );
+  }
 
   /**
-   * A term line: the derivation of its type, then the reduction of it to a normal form.
-   *
-   * Both are worked out here, and they are the same column of lines. Each line is the term
-   * on the left and the one thing derived on the right, and the left is what the term
-   * became *because of* the right — so reading across says "the term is now this, because
-   * that". Settling a binder takes its annotation out of the term; settling a redex reduces
-   * it. By the last line the term is in normal form and the right has its type.
-   *
-   * A term with no type is the end of it — an ill-typed term is not reduced, which is what
-   * types are for. It is not a compile error, though: it leaves a perfectly good note, so
-   * the reason is written into the block and the page is published.
+   * A term line: the derivation of its type, then the reduction of it to a normal form,
+   * once for each view.
    */
   function term(b: Extract<Block, { kind: 'term' }>): string {
     const checked = check(b.params, b.term, b.delta, b.expect);
-    const body: string[] = [];
+    const math: string[] = [];
+    const raw: string[] = [];
+    const code: string[] = [];
 
     if (checked.deriv) {
       const { lines, cut } = trace(checked.deriv, b.delta);
       for (const l of lines) {
-        body.push(
+        // Focus marks the LHS subterm the RHS rule is about; reasons themselves stay plain.
+        const d: Display = {
+          bare: l.bare,
+          known: l.known,
+          types: l.types,
+          focus: l.focus,
+          focusAnn: l.focusAnn,
+        };
+        const plain: Display = { bare: l.bare, known: l.known, types: l.types };
+        math.push(
+          line(l.term ? renderTerm(l.term, d) : '', l.step ? renderDerived(l.step, plain) : ''),
+        );
+        raw.push(
           line(
-            l.term ? renderTerm(l.term, l) : '',
-            l.step ? renderDerived(l.step, l) : '',
+            l.term ? htmlRaw(l.term, 0, d) : '',
+            l.step ? escapeHtml(showRawDerived(l.step, plain)) : '',
+          ),
+        );
+        code.push(
+          codeLine(
+            l.term ? htmlCode(l.term, 0, d) : '',
+            l.step ? showCodeDerived(l.step, plain) : '',
           ),
         );
       }
-      // A reduction that ran into a bound has no normal form on the page, so say so rather
-      // than letting the last term pass for one.
-      if (cut) body.push(`<div class="derivation-elided">\u22ee</div>`);
+      if (cut) {
+        math.push(`<div class="derivation-elided">\u22ee</div>`);
+        raw.push(`<div class="derivation-elided">\u22ee</div>`);
+        code.push(`<div class="derivation-elided">...</div>`);
+      }
     } else {
-      // Nothing was derived, so there is only the goal that was being attempted.
-      body.push(line('', renderJudgement(b.params, b.term)));
+      math.push(line('', renderJudgement(b.params, b.term)));
+      raw.push(line('', escapeHtml(showRawJudgement(b.params, b.term))));
+      code.push(codeLine('', `// ${showCodeJudgement(b.params, b.term)}`));
     }
 
-    if (!checked.ok) {
-      body.push(`<div class="derivation-fault">${escapeHtml(checked.fault.message)}</div>`);
-    }
+    return views({
+      math,
+      raw,
+      code,
+      fault: checked.ok ? undefined : checked.fault.message,
+      label: 'A typed term, with the derivation of its type and its reduction',
+    });
+  }
 
-    return `<div class="derivation" role="math" aria-label="A typed term, with the derivation of its type and its reduction">\n${body.join('\n')}\n</div>`;
+  function headViews(name: string, declared?: Type): string {
+    return (
+      `<div class="term-views definition-heads">\n` +
+      `<p class="term-view term-view-raw definition-head definition-head-plain"><code>${escapeHtml(showRawHead(name, declared))}</code></p>\n` +
+      `<p class="term-view term-view-code definition-head definition-head-plain"><code>${escapeHtml(showCodeHead(name, declared))}</code></p>\n` +
+      `<p class="term-view term-view-math definition-head">${renderHead(name, declared)}</p>\n` +
+      `</div>`
+    );
   }
 
   function block(b: Block, depth: number): string {
@@ -143,7 +250,7 @@ export function renderHtml(doc: Document): Rendered {
         // Head and body are one block, because the body is the definition, not a remark on it.
         return (
           `<div class="definition">\n` +
-          `<p class="definition-head">${renderHead(b.name, b.declared)}</p>\n` +
+          `${headViews(b.name, b.declared)}\n` +
           (b.children.length > 0
             ? `<blockquote class="definition-body">\n${blocks(b.children, depth)}\n</blockquote>\n`
             : '') +

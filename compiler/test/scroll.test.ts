@@ -172,7 +172,14 @@ test('a quote is a blockquote', () => {
 // ---- words --------------------------------------------------------------------------
 
 test('each sigil has its own rendering', () => {
-  assert.equal(html('@c #u &X\n'), '<p><strong>c</strong> <u>u</u> <code>X</code></p>');
+  const out = html('@c #u &X\n');
+  // Three views per sigil; raw keeps the mark, `&` is a highlight rather than `<code>`.
+  assert.match(out, /prose-sigil/);
+  assert.match(out, /term-view-raw"><strong>@c<\/strong>/);
+  assert.match(out, /term-view-code"><strong>c<\/strong>/);
+  assert.match(out, /term-view-raw"><u>#u<\/u>/);
+  assert.match(out, /prose-focus">&amp;X<\/span>/);
+  assert.match(out, /prose-focus">X<\/span>/);
 });
 
 test('a backslash name in prose is set as maths, by what the name looks like', () => {

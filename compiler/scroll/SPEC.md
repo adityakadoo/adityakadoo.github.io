@@ -1,7 +1,7 @@
 # The scroll language
 
-A notes-writing language that renders like Markdown and parses like Python, with λω in it —
-terms depending on types and types depending on types. Every term in a note is typed and
+A notes-writing language that renders like Markdown and parses like Python, with the
+Calculus of Constructions in it — every edge of the λ-cube. Every term in a note is typed and
 reduced when the note is built, so a page is static HTML and a reader runs no JavaScript to
 read a derivation. There is no Markdown syntax: structure comes from indentation and blank
 lines, and the only meaningful characters inside a line are four sigils and seven structural
@@ -19,13 +19,15 @@ Four characters carry meaning inside a line, and each needs an identifier touchi
 | --- | --- | --- |
 | `@name` | a constant | `<strong>name</strong>`; in maths, the name in bold |
 | `#name` | underline | `<u>name</u>` |
-| `\name` | a lambda | a binder in a term; in prose, the name set as maths |
-| `&name` | a quantifier | a binder in a type; in prose, `<code>name</code>` |
+| `\name` | a lambda | a binder in a term; in prose, maths / `<code>` / raw with the `\` |
+| `&name` | a quantifier | a binder in a type; in prose, a translucent red highlight |
 
 `@name` is a constant wherever it appears. In a term it is called, so it carries the brackets
 of its arguments; in prose it is only the name of one. There is no emphasis character in the
-language, and the only code is a `&name` — a note about the lambda calculus has constants in
-it far more often than it has either, and `:` is needed for types.
+language. Prose follows the page's term view (raw / code / maths): raw keeps every sigil
+visible with its formatting; `\name` is KaTeX in maths, `<code>` in code, and literal in raw;
+`&name` is always a highlight over the name (with the `&` kept in raw). `:` is needed for
+types.
 
 A sigil is only a sigil when an identifier touches it, so `# hash` and a lone `@` are plain
 text.
@@ -113,10 +115,11 @@ params    : "" | params "," iden typing             every free variable of the t
 term      : iden                                    a variable, or a nullary definition by name
           | "*"                                     the sort of a type; `$` is not in the grammar
           | "(" term ")"                            bracketing only
-          | term term                               application, associating left
+          | term term                               application, associating left; in a type,
+                                                    a kind applied to term indices (`Vec n`)
           | term "->" term                          a `&` with a dead binder, grouping right
           | lambda typing term                      abstraction; the binder carries its type
-          | quant typing term                       a Π; over a dead binder, an arrow
+          | quant typing term                       a Π; over a live binder, dependent
           | const tuple                             a call; the name must be in Δ, with this arity
 tuple     : "(" ")" | "(" term ("," term)* ")"      any terms, in a call
 
@@ -279,19 +282,19 @@ Nothing is inferred. Every binder, every free variable and every constant carrie
 type, which is why a term line begins by giving its free variables types — those params are
 the initial Γ, and a free variable not among them is `S037`.
 
-The system is **λω**: terms may depend on types and types may depend on types. One grammar
-is read at every level — a type is a term — and what a system of the λ-cube *is* is the pairs
-of sorts (form) will take. This one takes three:
+The system is the **Calculus of Constructions**: every edge of the λ-cube. One grammar is
+read at every level — a type is a term — and what a system of the cube *is* is the pairs of
+sorts (form) will take. This one takes all four:
 
 ```
-(*,*)   a term from a term    Nat -> Nat
+(*,*)   a term from a term    Nat -> Nat, and &n : Nat (Vec n) when the binder is live
 ($,*)   a term from a type    ΠX.X -> X
 ($,$)   a type from a type    * -> *
+(*,$)   a type from a term    Nat -> *, and &n : Nat *
 ```
 
-The fourth, `(*,$)`, would be a type indexed by a term, and is refused. `$` itself is not in
-the grammar: it is printed when a derivation reaches a kind, and nowhere an author can write
-it, so nothing can be bound over it.
+`$` itself is not in the grammar: it is printed when a derivation reaches a kind, and nowhere
+an author can write it, so nothing can be bound over it.
 
 ```
 (sort)   Γ ⊢ * : $
@@ -305,13 +308,17 @@ it, so nothing can be bound over it.
 ```
 
 Conversion is the triple **(weak)**, **(form)**, **(conv)** in `term.ts`. Both sides are
-reduced to weak-head normal form; their outer constructors are matched; the pieces convert.
+reduced to weak-head normal form; their outer constructors are matched; the pieces convert —
+including the term indices of a dependent type, so `Vec ((\k : Nat k) zero)` is `Vec zero`.
 Weakening is silent — Γ is a list the rules append to. Instantiation is **impredicative** at
-`($,*)`, and λω is still strongly normalising, so §4 may go on reducing everything where it
+`($,*)`, and CoC is still strongly normalising, so §4 may go on reducing everything where it
 is written.
 
 Two types are equal up to α and β, so `ΠX.X→X` and `ΠY.Y→Y` are one type, and so are
-`(\X : * X) Nat` and `Nat`. A type operator is an ordinary definition at kind `* -> *`.
+`(\X : * X) Nat` and `Nat`. A type operator is an ordinary definition at kind `* -> *`; a
+type family is one at kind `Nat -> *`. Applying a dependent function substitutes into the
+codomain: that is ordinary β, and it is what makes `(\n : Nat \x : Vec n x) zero` have
+type `Vec zero -> Vec zero`.
 
 A param annotated `*` opens a type variable rather than typing a term one, which is how a
 term line says what it is polymorphic in, and a `*` param of a definition takes a type at
@@ -401,9 +408,13 @@ A derivation is **one column of lines**, each a pair:
 | term | flush left | the whole term, as it stands on that line |
 | reason | flush right | a rule, and the one thing it derived |
 
-They are a pair, not two lists. A line's term is what the term became **because of** that
-line's reason, so a line reads across as "the term is now this, because that", and the column
-of terms reads down as the term being taken apart and put back together.
+They are a pair, not two lists. A line's term is the term **before** that line's reason is
+applied, so a line reads across as "from this, apply that"; the next left is what applying it
+produced. The subterm the reason concerns is marked on the left (a translucent red box in
+maths/raw; red text on muted grey in code), so the eye can track which piece each rule is
+about. A binder opened marks only the head `x:σ`, matching the `(var)` on the right. Settled
+subterms write `(rule) σ` on the right — the term is already marked on the left — while
+`(var)` keeps the full typing, because that *is* the claim.
 
 That is the whole point of the shape. A judgement written out in full is `Γ ⊢ M : σ`, and in
 a list of them Γ and `M` are written over and over for the sake of the `σ` on the end. Here Γ
@@ -415,12 +426,12 @@ Three kinds of reason appear, and each of them moves the term along:
 | Reason | Written | What it does to the term |
 | --- | --- | --- |
 | the opening context | `(var) x:σ, y:τ` | nothing; it is what the term line declared |
-| a binder opened | `(var) x:σ` | the annotation leaves that binder |
+| a binder opened | `(var) x:σ` | the annotation leaves that binder on the next line |
 | a subterm settled | `(rule) M : σ` | a call of no arguments drops its brackets; a redex contracts |
 
 Typing a subterm and contracting it are **one event and one line**. The reason names the call
-it settled and the term beside it is what that call became, so a contraction never appears
-without the rule that licensed it.
+it settles; the next left is what that call became, so a contraction never appears without
+the rule that licensed it.
 
 A binder losing its annotation and Γ gaining an entry are the same event seen from the two
 sides. A constant of no arguments is written as a call until its type is settled and as a
@@ -429,7 +440,8 @@ settled, so by the last line the term is in **normal form** and there is no sepa
 reduction underneath.
 
 A term with free variables opens on the context its params declared — the one line anywhere
-that writes Γ out — and a closed term opens on itself alone, as it was written. The **last
+that writes Γ out — and a closed term starts on its first binder or first settled subterm,
+with no empty opening line. The **last
 line has no term**, since its reason already carries the whole of it.
 
 Where the root is itself the call being settled, there is one more line. A reason is about the
@@ -509,7 +521,7 @@ to read a derivation.
 | `lines.ts` | Splits physical lines, counts leading spaces, flags tabs. The pre-lexer; indentation is validated by the parser, not here. |
 | `tokens.ts` | The lexer. Scans one line into `const`, `underline`, `lambda`, `all`, `iden`, `text` (escapes included) and the seven structural marks, each with its line, its `[start, end)` offsets and the whitespace in front of it. It knows no structure, because a line has none. |
 | `ast.ts` | Six block kinds — `line`, `heading`, `quote`, `list`, `term`, `defn` — plus `ListItem`. Every prose node keeps the tokens it was written with and the lines it spans; a `term` node keeps a parsed `Term`, its params, the type expected of it and the Δ it can reach, and a `defn` keeps its name, its declared type, its params and its body. |
-| `term.ts` | λω as one grammar: `Term`/`Type`, sorts `*` and `$` (the latter unspeakable), `Delta`, the parser, free variables, capture-avoiding substitution, `reachable`, `size`, **(weak)** / **(form)** / **(conv)** for definitional equality, `reduceOnce` / `normalForm` for the derivation's strong reduction, and `Path` with `at`, `replaceAt`, `normaliseAt`. |
+| `term.ts` | CoC as one grammar: `Term`/`Type`, sorts `*` and `$` (the latter unspeakable), `Delta`, the parser (annotations accept term indices up to a kind's arity), free variables, capture-avoiding substitution into every annotation, `reachable`, `size`, **(weak)** / **(form)** / **(conv)** for definitional equality, `reduceOnce` / `normalForm` for the derivation's strong reduction, and `Path` with `at`, `replaceAt`, `normaliseAt`. |
 | `check.ts` | The rules of §3b — including (form) and (conv) — producing a `Deriv` tree; `trace`, which writes a tree out as the column of lines of §4; and the comparison of a descriptive definition's declared type against the one derived. |
 | `tex.ts` | A name to TeX by the rules of §1 under a face, a type, a term with only the brackets that change the reading, written against a `Display` saying which binders and constants are settled, a judgement, and a line of a trace. `texOfSymbol` is the prose-only variant that may name a symbol. Also the KaTeX calls, which are the only place anything touches KaTeX. |
 | `parse.ts` | Recursive descent on indentation, carrying Δ. `blocks(depth, scope)` reads runs until a line shallower than `depth` and returns; `run(depth, scope)` collects the lines of one run with their bodies and decides, from how many there are, whether they make a paragraph, a heading or a list. Validating indentation, refusing to consume the blank lines before a dedent, adding a definition to the scope only after its own body is parsed, and the strict/soft split of §2 are the subtle parts. It is also where a descriptive definition is type-checked, because what that decides is whether the name may be called at all. |
@@ -573,8 +585,8 @@ These are decisions taken here that are cheap to reverse:
 - Prose runs of two or more lines render as lists, so two consecutive sentences become two
   bullets unless a blank line separates them. This is the rule most likely to surprise.
 - Ordered lists, tables, images and links have no syntax at all. `@` used to set code and
-  now names a constant, so the monospace face is left to `&name` in prose and reaches
-  nothing else, and `:` used to be emphasis so there is no way to write a word in italics.
+  now names a constant, so `&name` in prose is a highlight rather than monospace, and `:`
+  used to be emphasis so there is no way to write a word in italics.
 - A heading inside a list item is an item with nested content, not a heading, but a heading
   nested deeper inside that item's body is a heading again and does reach the table of
   contents.
@@ -617,8 +629,8 @@ These are decisions taken here that are cheap to reverse:
 - Definitions cannot recurse, and there is no fixed point operator. With types that is no
   longer only a safety measure: a fixed point operator is not typable in λ2 either, so
   recursion would have to arrive as an axiom.
-- The system is λω and nothing above it. Types depending on terms — the `(*,$)` rule — are
-  refused, so `Nat -> *` is not a kind.
+- The system is CoC. There is no fifth sort and no cumulativity: a type is not a kind, and
+  `$` remains unspeakable.
 - A `&` whose body never uses what it binds is printed as an arrow. The binder is still in
   the node (as `_`), so α-equality and conversion treat `Nat -> B` and `&x : Nat B` as one.
 - A constant is the name rule plus weight, so a one-letter constant is a bold italic letter

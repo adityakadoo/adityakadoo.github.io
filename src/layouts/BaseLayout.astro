@@ -32,7 +32,7 @@ const schemePrefs = site.schemes.map((scheme) => scheme.id);
 ---
 
 <!doctype html>
-<html lang="en" data-theme={site.defaultTheme} data-scheme="light" data-scheme-pref={site.defaultScheme} data-math={math ? 'true' : 'false'}>
+<html lang="en" data-theme={site.defaultTheme} data-scheme="light" data-scheme-pref={site.defaultScheme} data-term-view={site.defaultTermView} data-math={math ? 'true' : 'false'}>
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -46,7 +46,7 @@ const schemePrefs = site.schemes.map((scheme) => scheme.id);
     <title>{pageTitle}</title>
     <link rel="canonical" href={new URL(Astro.url.pathname, Astro.site)} />
     <Katex />
-    <script is:inline define:vars={{ themeIds, schemePrefs, defaultTheme: site.defaultTheme, defaultScheme: site.defaultScheme }}>
+    <script is:inline define:vars={{ themeIds, schemePrefs, termViews: site.termViews.map((v) => v.id), defaultTheme: site.defaultTheme, defaultScheme: site.defaultScheme, defaultTermView: site.defaultTermView }}>
       (function () {
         var params = new URLSearchParams(location.search);
         var theme = String(params.get('theme') || localStorage.getItem('scrolls-theme') || defaultTheme).toLowerCase();
@@ -59,10 +59,13 @@ const schemePrefs = site.schemes.map((scheme) => scheme.id);
           : window.matchMedia('(prefers-color-scheme: dark)').matches
             ? 'dark'
             : 'light';
+        var view = String(params.get('view') || localStorage.getItem('scrolls-term-view') || defaultTermView).toLowerCase();
+        if (termViews.indexOf(view) < 0) view = defaultTermView;
         var root = document.documentElement;
         root.dataset.theme = theme;
         root.dataset.scheme = scheme;
         root.dataset.schemePref = pref;
+        root.dataset.termView = view;
         var link = document.getElementById('theme-stylesheet');
         if (link) link.href = '/css/themes/' + theme + '/index.css';
       })();

@@ -249,7 +249,7 @@ class Parser {
       );
     }
     // A declared type has to be a type: what it has has to be a sort, so that a name given
-    // it stands somewhere on the ladder. `Nat -> *` is where that fails.
+    // it stands somewhere on the ladder.
     const sort = check(line?.params ?? [], type, reachable(type, scope), 'type');
     if (!sort.ok) {
       const at = words[2];

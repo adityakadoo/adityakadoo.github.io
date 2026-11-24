@@ -1,13 +1,15 @@
 import {
+  parseTermView,
   parseThemeId,
   resolveScheme,
   themeStylesheet,
   toggleScheme,
 } from './appearance';
-import { site, type ColorScheme } from '../site';
+import { site, type ColorScheme, type TermView } from '../site';
 
 const THEME_KEY = 'scrolls-theme';
 const SCHEME_KEY = 'scrolls-scheme';
+const TERM_VIEW_KEY = 'scrolls-term-view';
 
 function prefersDark(): boolean {
   return window.matchMedia('(prefers-color-scheme: dark)').matches;
@@ -65,6 +67,21 @@ function initChromeScroll(): void {
   setScrollProgress();
 }
 
+function applyTermView(raw: string, persist: boolean): void {
+  const id = parseTermView(raw);
+  const root = document.documentElement;
+  const select = document.getElementById('term-view') as HTMLSelectElement | null;
+  root.dataset.termView = id;
+  if (select) select.value = id;
+  if (persist) {
+    try {
+      localStorage.setItem(TERM_VIEW_KEY, id);
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
 export function initAppearance(): void {
   const root = document.documentElement;
   try {
@@ -77,8 +94,20 @@ export function initAppearance(): void {
   if (urlScheme === 'light' || urlScheme === 'dark') applyResolvedScheme(urlScheme);
   else applySystemScheme();
 
+  const params = new URLSearchParams(location.search);
+  let storedView: string | null = null;
+  try {
+    storedView = localStorage.getItem(TERM_VIEW_KEY);
+  } catch {
+    /* ignore */
+  }
+  applyTermView(params.get('view') || storedView || root.dataset.termView || site.defaultTermView, false);
+
   document.getElementById('theme')?.addEventListener('change', (event) => {
     applyTheme((event.target as HTMLSelectElement).value, true);
+  });
+  document.getElementById('term-view')?.addEventListener('change', (event) => {
+    applyTermView((event.target as HTMLSelectElement).value, true);
   });
   document.getElementById('scheme-toggle')?.addEventListener('click', () => {
     const current = root.dataset.scheme === 'dark' ? 'dark' : 'light';
@@ -91,3 +120,5 @@ export function initAppearance(): void {
 
   initChromeScroll();
 }
+
+export type { TermView };

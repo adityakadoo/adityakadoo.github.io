@@ -20,10 +20,10 @@ Sigils
 
   \@name names a constant: @name
   \#name underlines it: #name
-  \\name is a binder in a term, and in prose it is the name set as mathematics: \n
-  \&name is a binder in a type, and in prose it is the name set as code: &X
+  \\name is a binder in a term, and in prose it follows the term view — maths, code, or raw with the sigil: \n
+  \&name is a binder in a type, and in prose it highlights the name: &X
 
-  A constant is the same thing wherever it is written. In a term it is called, so it carries the brackets of its arguments; in prose it is only the name of one. Either way it is set bold, in a definition head and in a call as much as in a sentence. The monospace face belongs to the \& sigil alone, which quotes a name rather than using one.
+  A constant is the same thing wherever it is written. In a term it is called, so it carries the brackets of its arguments; in prose it is only the name of one. Either way it is set bold, in a definition head and in a call as much as in a sentence. The \& sigil in prose marks a phrase with a translucent red box rather than quoting it as code; raw mode keeps every sigil visible.
 
   A sigil with no name touching it is plain text, so a lone @, # or & is just itself.
 
@@ -164,23 +164,23 @@ Types and terms
     A term is not prose. It joins no run, so it never becomes a list item, and it ends with its line, so nothing indented under it can be its body.
 
     Typing and reduction
-      A term block is worked out when the page is built, and nothing in it moves afterwards. It is two columns: the term on the left, and on the right the one thing each line derives about it.
+      A term block is worked out when the page is built, and nothing in it moves afterwards. It is two columns: the term on the left, and on the right the step about to be applied to it.
 
       = \x : Nat @twice(@succ(), x)
 
-      The two columns are a pair. Each line's term is what the term became because of that line's reason, so a line reads across as "the term is now this, because that", and the column of terms reads down as the term being taken apart and put back together. Nothing repeats the context and nothing repeats a type, because everything is said once.
+      The two columns are a pair. Each line's term is the term before that line's reason is applied, so a line reads across as "from this, apply that"; the next left is what applying it produced. The subterm the reason concerns is marked on the left, so the eye can track which piece each rule is about. Nothing repeats the context and nothing repeats a type, because everything is said once.
 
-      Three kinds of reason move the term along. A binder hands its annotation to the context, so the term below has lost it. A constant gets its type, so a call of no arguments drops its brackets, being a name by then. A call that has a body is replaced by what it reduces to. Between them they take the term from what was written to its normal form, which is why there is no separate reduction underneath.
+      Three kinds of reason move the term along. A binder hands its annotation to the context, so the next left has lost it. A constant gets its type, so a call of no arguments drops its brackets, being a name by then. A call that has a body is replaced by what it reduces to. Between them they take the term from what was written to its normal form, which is why there is no separate reduction underneath.
 
-      Typing a call and contracting it are one event, so they are one line: the reason names the call it settled, and the term beside it is what that call became.
+      Typing a call and contracting it are one event, so they are one line: the reason names the call it settles, and the next left is what that call became.
 
       = \f : Nat -> Nat \x : Nat f (f x)
 
       A variable gets no line at all. Its type came from the context, and the context was stated — by the opening line, or by the binder that put it there — so a line for it would say something the reader has already been told. A constant met a second time goes the same way, unless it unfolds and so moves the term.
 
-      The walk is leftmost, so the lines read in the order the term reads, and a subterm is settled only once its own parts are. The last line carries the whole term and its type at once, so nothing stands beside it.
+      The walk is leftmost, so the lines read in the order the term reads, and a subterm is settled only once its own parts are. A closed term starts on its first binder or first settled subterm; there is no empty opening line.
 
-      Where the term itself is the call being settled, there is one line more. A reason is about the subterm its rule was applied to, so that one speaks of the term before it contracted — and since reducing a term does not change its type, the normal form can be put under that type with no rule beside it. Either way the block ends on what the term now is, under the type it has.
+      Where the term itself is the call being settled, there is one line more for the normal form. A reason is about the subterm its rule was applied to, so that one speaks of the term before it contracted — and since reducing a term does not change its type, the normal form can be put under that type with no rule beside it. Either way the block ends on what the term now is, under the type it has.
 
       f : Nat -> Nat, x : Nat = f (f x)
 
@@ -193,6 +193,18 @@ Types and terms
       = @twice(@succ(), @succ())
 
       A term that does not type is not reduced at all. There is no derivation to show for one either, since a step resting on a subterm with no type proves nothing, so the block falls back to the goal it set out to prove, written out in full, and the reason it could not. A type error is the one thing that is not a compile error: it leaves a perfectly good note, and a note is written before it is correct, so it is reported in the block rather than in place of the page.
+
+      An argument of the wrong type:
+
+      = @succ() @succ()
+
+      Applying something that is not a function:
+
+      = @zero() @zero()
+
+      A type standing where a term belongs:
+
+      = Nat
 
       A definition is checked before its name is in scope, so a type error there stops the constant being spent anywhere else. #broken below declares Nat and is defined by a function, so neither its own term line nor any call to it has a type, and it never unfolds.
 
@@ -212,6 +224,10 @@ Types and terms
       = \X : * \x : X x
 
     = @id() Nat @zero()
+
+    Handing a term where a type was wanted is the same kind of mistake one level up:
+
+    = @id() @zero() @zero()
 
     The type of that binder is a \Pi, written with the \& the arrow is written with, which is why the two live under one mark: a type abstraction is an abstraction, and an instantiation is an application. The four rules are still four, and the derivation reads exactly as it did before — the only new thing in it is a type standing where a term stands.
 
@@ -255,7 +271,23 @@ Types and terms
 
       = (\X : * \x : X x) (List Nat) @zero()
 
-    A kind depending on a term is refused. Nat -> \* would be a type indexed by a number, which is a larger system than this one, and the declaration is stopped before the name is ever in scope.
+    The last edge of the cube is a type depending on a term. Nat -> \* is a kind, and a binder over a number may occur in a type that follows it.
+
+    @Vec : Nat -> *
+      A type from a number, as Nat again — enough to show the dependency.
+
+      = \n : Nat Nat
+
+    = \n : Nat \x : Vec n x
+
+    Applying that function puts the argument into the codomain, so the type of the body after @zero() is Vec @zero() -> Vec @zero(). Conversion still identifies indices that reduce to the same term, which is why a declaration at Vec @zero() accepts a body written at Vec ((\k : Nat k) @zero()).
+
+    @idV : &n : Nat Vec n -> Vec n
+      The identity, at every length.
+
+      = \n : Nat \x : Vec n x
+
+    = @idV() @zero() @zero()
 
 Mathematics in prose
   Let \alpha be the learning rate and \n the number of steps, so that after \n updates the error is on the order of \epsilon.

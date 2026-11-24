@@ -26,6 +26,18 @@ import { site } from '../site';
         id="scheme-toggle"
         aria-label="Color scheme: system"
       ></button>
+      <label class="chrome-control term-view-switch">
+        <span class="visually-hidden">Term view</span>
+        <select id="term-view" name="term-view" aria-label="Term view">
+          {
+            site.termViews.map((view) => (
+              <option value={view.id} selected={view.id === site.defaultTermView}>
+                {view.label}
+              </option>
+            ))
+          }
+        </select>
+      </label>
       <label class="chrome-control theme-switch">
         <span class="visually-hidden">Theme</span>
         <select id="theme" name="theme">

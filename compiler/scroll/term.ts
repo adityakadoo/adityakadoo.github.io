@@ -1,38 +1,39 @@
 /**
- * λω: one grammar, read at every level.
+ * The Calculus of Constructions: one grammar, read at every level.
  *
- *   term : iden | "*" | "(" term ")" | term term | lambda typing term | quant typing term
- *        | const tuple
+ *   term : iden | "*" | "(" term ")" | term term | term "->" term
+ *        | lambda typing term | quant typing term | const tuple
  *
- * A type is a term. `Nat`, `Nat -> Nat`, `*` and `\X : * X -> X` are all built by the rules
- * above, and what tells a term from a type from a sort is not the shape but the type the
- * thing has. That is what a pure type system is, and it is the reason the λ-cube can add
- * terms depending on types and types depending on types without adding any syntax at all.
+ * A type is a term. `Nat`, `Nat -> Nat`, `*`, `\X : * X -> X`, `Nat -> *` and
+ * `&n : Nat (Vec n)` are all built by the rules above, and what tells a term from a type
+ * from a sort is not the shape but the type the thing has. That is what a pure type system
+ * is, and it is the reason the λ-cube can add every dependency without adding any syntax.
  *
  * Three levels, each the type of the one below:
  *
  *   `zero`        a term, of type `Nat`
  *   `Nat`         a type, of the sort `*`
- *   `* -> *`      a kind, of the sort `$`
+ *   `* -> *`      a kind, of the sort `$` — and so is `Nat -> *`
  *
  * `$` has no type and no place in the grammar: it is where the ladder stops, and because
- * nothing can be typed at it nothing can quantify over it either, which is what keeps this
- * λω and not something inconsistent. It is printed in a derivation and an error message,
- * and nowhere an author can write it.
+ * nothing can be typed at it nothing can quantify over it either. It is printed in a
+ * derivation and an error message, and nowhere an author can write it.
  *
  * `&x : A B` is the one binder, and it is a `pi`. What it means is settled by whether `x` is
  * used: a binder nothing uses is a function type and is written `A -> B`, and one the body
- * uses is a quantifier and is written `ΠX.B`. There is no second node for the arrow, because
- * there is no second thing: `Nat -> B` and `&x : Nat B` are the same term, and α-equality
- * makes them compare equal without being told to.
+ * uses is dependent and is written `Πx:A.B` (with the annotation dropped only when it is
+ * `*`). There is no second node for the arrow: `Nat -> B` and `&x : Nat B` are the same
+ * term when `x` is dead, and α-equality makes them compare equal without being told to.
  *
  * Which pairs of sorts may be bound is the whole of what distinguishes the systems of the
- * cube, and `check.ts` holds the three this one allows.
+ * cube, and `check.ts` holds all four — CoC.
  *
  * Reduction is beta and delta together, at every level. A constant whose definition is in Δ
  * is a redex like any other, so `@F(a, b)` steps to its right-hand side with the arguments
- * put in, and a bare name standing for a definition of no params steps to its body. λω is
- * strongly normalising, so both a term and a type run out of steps.
+ * put in, and a bare name standing for a definition of no params steps to its body.
+ * Substitution reaches into every annotation, which is what makes a dependent application
+ * carry the argument into the codomain. CoC is strongly normalising, so both a term and a
+ * type run out of steps.
  *
  * This module is the one place reduction is implemented, and it runs in two places: at build
  * time, to render the first line of a derivation, and in the browser, to produce the rest.
@@ -87,12 +88,13 @@ export const arrow = (from: Term, to: Term): Term => pi(DEAD, from, to);
 export const isArrow = (t: Extract<Term, { t: 'pi' }>): boolean => !occursFree(t.param, t.to);
 
 /**
- * Whether a term is a **kind**: `*`, or a `&` whose body is one. `* -> *` is a kind, and
- * `Nat -> Nat` is not.
+ * Whether a term is written as a **kind**: `*`, or a `&` / `->` whose body is one.
+ * `* -> *` and `Nat -> *` are kinds; `Nat -> Nat` is not.
  *
- * This is syntactic and needs no context, because nothing can produce a kind but a sort and
- * a binder over one: there is no `$` to declare a kind constant with, and no way to apply
- * anything to reach one. So a type that is a kind says so by its shape.
+ * Syntactic on purpose: the parser uses it to count how many arguments a name may take in
+ * an annotation, before anything has been checked. A kind that is only a kind *after*
+ * reduction — `F zero` for `F : Nat -> (* -> *)` — is not recognised here; the checker sees
+ * those by deriving a sort, which is also what (form) now asks for.
  */
 export function isKind(t: Term): boolean {
   if (t.t === 'sort') return t.s === '*';
@@ -737,6 +739,17 @@ class TermParser {
   }
 
   /**
+   * A name standing for a term here: a binder whose annotation was not a kind, so it was
+   * shadowed as a type, or a definition that is not itself a type.
+   */
+  private isTermName(name: string): boolean {
+    if (this.ctx === undefined) return false;
+    if (this.shadowed.has(name)) return true;
+    const def = this.ctx.get(name);
+    return def !== undefined && !(def.params.length === 0 && isKind(def.type));
+  }
+
+  /**
    * How many arguments the word at `i` may take, which is what says where an application
    * inside an annotation stops. A kind is written out like everything else, so this is
    * counted rather than worked out: `F` of kind `* -> *` takes one and no more.
@@ -772,6 +785,28 @@ class TermParser {
         return this.isType(t.value);
       case 'open':
         return this.startsType(i + 1, true);
+      default:
+        return false;
+    }
+  }
+
+  /**
+   * Whether what starts at `i` may stand as an argument in an annotation spine.
+   *
+   * Broader than `startsType`: a dependent index is a term — a variable, a call, a
+   * bracketed term — and must be accepted in `Vec n` and `Vec @zero()` alike.
+   */
+  private startsArg(i: number): boolean {
+    const t = this.toks[i];
+    if (!t) return false;
+    switch (t.kind) {
+      case 'iden':
+      case 'const':
+      case 'open':
+      case 'star':
+      case 'all':
+      case 'lambda':
+        return true;
       default:
         return false;
     }
@@ -837,9 +872,12 @@ class TermParser {
     while (this.i < this.toks.length) {
       const kind = this.toks[this.i].kind;
       if (kind === 'close' || kind === 'comma' || kind === 'arrow') break;
-      // An annotation takes the arguments its head's kind says it takes and no more, and
-      // stops at a word that could not be one. What is left is where the body begins.
-      if (this.annot && parts.length > 0 && (parts.length > cap || !this.startsType(this.i))) break;
+      // An annotation takes the arguments its head's kind says it takes and no more.
+      // Those arguments may be terms — `Vec n` and `Vec @zero()` are types indexed by
+      // terms — so a spine stops at the arity, or at a token that cannot be an argument
+      // (`=`, a comma, …). A binder head has unknown arity and is already a complete atom,
+      // so the second check is what stops the line at the `=` of a term line.
+      if (this.annot && parts.length > 0 && (parts.length > cap || !this.startsArg(this.i))) break;
       // A name gets as far as `atom`, which has more to say about one than this does.
       if (this.strict && parts.length === 0 && this.toks[this.i].kind !== 'iden' && !this.startsType(this.i)) {
         const t = this.toks[this.i];
@@ -962,9 +1000,10 @@ class TermParser {
         return STAR;
       case 'iden': {
         this.i++;
-        // In an annotation a name has to be one somebody declared, which is what catches a
-        // misspelt type — and what lets a line that was never a term line fall back to prose.
-        if (this.strict && !this.isType(t.value)) {
+        // In an annotation a name is ordinarily a type. A term variable is allowed too,
+        // because a kind may be indexed by a term: in `Vec n` the `n` is the same `n` a
+        // binder opened, and refusing it would make dependency unwritable.
+        if (this.strict && !this.isType(t.value) && !this.isTermName(t.value)) {
           throw new ScrollError(
             E.UNKNOWN_TYPE,
             `"${t.value}" is not a type anything in scope declares`,

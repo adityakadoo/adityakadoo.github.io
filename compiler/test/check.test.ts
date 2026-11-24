@@ -155,10 +155,16 @@ const traced = (src: string) => trace(treeOf(src), DELTA(src));
 
 /** Each line as the two columns read across: the term, then what was derived. */
 const written = (src: string): string[] =>
-  traced(src).lines.map(
-    (l) =>
-      `${l.term ? texOfTerm(l.term, 0, l) : ''} | ${l.step ? texOfDerived(l.step, l) : ''}`,
-  );
+  traced(src).lines.map((l) => {
+    // Focus marks the left only; the reason stays plain, matching the renderer.
+    const left = l.term
+      ? texOfTerm(l.term, 0, { ...l, focus: l.focus, focusAnn: l.focusAnn })
+      : '';
+    const right = l.step
+      ? texOfDerived(l.step, { bare: l.bare, known: l.known, types: l.types })
+      : '';
+    return `${left} | ${right}`;
+  });
 
 /** Just the reasons, named, which is enough to see which lines exist at all. */
 const reasons = (src: string): string[] =>
@@ -174,27 +180,27 @@ test('a variable gets no line, because its type was given by the context already
 });
 
 test('the walk is leftmost, so the lines read in the order the term reads', () => {
+  // Left is the term before the step; the inner application is settled before the outer.
+  // Reasons carry only the type: the left already marks the term.
   assert.deepEqual(written('f : Nat -> Nat, x : Nat = f (f x)\n'), [
     'f\\,(f\\,x) | {\\scriptstyle(\\textit{var})}\\;\\;f{:}\\textit{Nat} \\to \\textit{Nat},\\; x{:}\\textit{Nat}',
-    'f\\,(f\\,x) | {\\scriptstyle(\\textit{appl})}\\;\\;f\\,x{:}\\textit{Nat}',
-    ' | {\\scriptstyle(\\textit{appl})}\\;\\;f\\,(f\\,x){:}\\textit{Nat}',
+    'f\\,\\htmlClass{term-focus}{(f\\,x)} | {\\scriptstyle(\\textit{appl})}\\;\\;\\textit{Nat}',
+    '\\htmlClass{term-focus}{f\\,(f\\,x)} | {\\scriptstyle(\\textit{appl})}\\;\\;\\textit{Nat}',
   ]);
 });
 
 test('a binder gives up its annotation to the context, and the term comes back without it', () => {
   assert.deepEqual(written('= \\x : Nat x\n'), [
-    // Written as the author wrote it. Nothing is derived yet, and there is no context.
-    '\\lambda x{:}\\textit{Nat}.x | ',
-    // The annotation has gone into Γ, so the term below has lost it.
-    '\\lambda x.x | {\\scriptstyle(\\textit{var})}\\;\\;x{:}\\textit{Nat}',
-    // The last line carries the whole term, so nothing stands beside it.
-    ' | {\\scriptstyle(\\textit{abst})}\\;\\;\\lambda x.x{:}\\textit{Nat} \\to \\textit{Nat}',
+    // Only `x:Nat` is marked, matching the (var) typing on the right.
+    '\\lambda \\htmlClass{term-focus}{x{:}\\textit{Nat}}.x | {\\scriptstyle(\\textit{var})}\\;\\;x{:}\\textit{Nat}',
+    // Next left has lost the annotation; (abst) settles the whole term, reason is the type.
+    '\\htmlClass{term-focus}{\\lambda x.x} | {\\scriptstyle(\\textit{abst})}\\;\\;\\textit{Nat} \\to \\textit{Nat}',
   ]);
 });
 
 test('binders are opened outermost first, each on its own line', () => {
+  // A closed term has no context line; it starts on the first binder.
   assert.deepEqual(reasons('= \\f : Nat -> Nat \\x : Nat f x\n'), [
-    '-',
     'bind f',
     'bind x',
     'appl',
@@ -207,8 +213,8 @@ test('the context is stated once, on the opening line, and no line carries a tur
   const { lines } = traced('f : Nat -> Nat, x : Nat = f x\n');
   const [opening] = lines;
   assert.equal(opening.step?.k, 'ctx');
-  // A closed term has no context to state, so its opening line is the bare term.
-  assert.equal(traced('= \\x : Nat x\n').lines[0].step, undefined);
+  // A closed term has no context to state, so it starts on the first binder.
+  assert.equal(traced('= \\x : Nat x\n').lines[0].step?.k, 'bind');
   for (const l of lines) {
     const tex = l.step ? texOfDerived(l.step, l) : '';
     assert.ok(!tex.includes('vdash'), tex);
@@ -219,11 +225,11 @@ test('a reason names its rule before the one thing it adds', () => {
   const { lines } = traced('f : Nat -> Nat, x : Nat = f x\n');
   const tex = texOfDerived(lines[lines.length - 1].step!, lines[lines.length - 1]);
   assert.ok(tex.startsWith('{\\scriptstyle(\\textit{appl})}'), tex);
-  assert.ok(tex.endsWith('\\textit{Nat}'), tex);
+  assert.equal(tex, '{\\scriptstyle(\\textit{appl})}\\;\\;\\textit{Nat}');
 });
 
 test('a bound name arrives in the context with the type it was written with', () => {
-  const [, bind] = traced('= \\x : Nat x\n').lines;
+  const [bind] = traced('= \\x : Nat x\n').lines;
   assert.equal(bind.step?.k, 'bind');
   if (bind.step?.k !== 'bind') return;
   assert.deepEqual(bind.step.param, { name: 'x', type: N });
@@ -231,24 +237,26 @@ test('a bound name arrives in the context with the type it was written with', ()
 
 test('a settled constant of no arguments is a name, so it gives up its brackets', () => {
   const lines = written('= @twice(@succ(), @zero())\n');
-  // Written as a call, because nothing has been settled about it yet.
-  assert.ok(lines[0].startsWith('\\textbf{twice}(\\textbf{succ}(),'), lines[0]);
-  // Once (const) has given `succ` its type, it is a name rather than a call.
-  assert.ok(lines[1].startsWith('\\textbf{twice}(\\textbf{succ},'), lines[1]);
+  // The call being settled still carries brackets on the left.
+  assert.ok(lines[0].includes('\\textbf{succ}()'), lines[0]);
+  // Once (const) has given `succ` its type, the next left writes it as a name.
+  assert.ok(lines[1].includes('\\textbf{succ},'), lines[1]);
+  assert.ok(!lines[1].includes('\\textbf{succ}(),'), lines[1]);
 });
 
 test('settling a call contracts it, so the column of terms ends at a normal form', () => {
   const { lines, cut } = traced('x : Nat = @twice(@succ(), x)\n');
   assert.equal(cut, false);
-  // The reason shows the call it settled; the term beside it is what that call became.
+  // The line that settles the call still shows the call; the next left is the normal form.
   const settled = lines[lines.length - 2];
-  assert.equal(texOfTerm(settled.term!, 0, settled), '\\textbf{succ}\\,(\\textbf{succ}\\,x)');
+  assert.equal(settled.step?.k === 'typed' && settled.step.rule, 'const');
+  const done = lines[lines.length - 1];
+  assert.equal(texOfTerm(done.term!, 0, done), '\\textbf{succ}\\,(\\textbf{succ}\\,x)');
 });
 
 test('a constant met twice gets one line, like a variable, when it does not unfold', () => {
   // `succ` is an axiom, so neither occurrence contracts and the second says nothing new.
   assert.deepEqual(reasons('= @succ() (@succ() @zero())\n'), [
-    '-',
     'const',
     'const',
     'appl',
@@ -261,25 +269,35 @@ test('typing a call and contracting it are one line, the root included', () => {
   const { lines } = traced('= @twice(@succ(), @zero())\n');
   const settled = lines[lines.length - 2];
   assert.equal(settled.step?.k === 'typed' && settled.step.rule, 'const');
-  assert.equal(
-    texOfTerm(settled.term!, 0, settled),
-    '\\textbf{succ}\\,(\\textbf{succ}\\,\\textbf{zero})',
-  );
+  // Left is still the call; contraction shows up as the next line's normal form.
+  assert.ok(texOfTerm(settled.term!, 0, settled).includes('\\textbf{twice}'), texOfTerm(settled.term!, 0, settled));
 });
 
 test('a root that contracted gets a closing line, since its rule spoke of the term before', () => {
   const { lines } = traced('= @twice(@succ(), @zero())\n');
   const close = lines[lines.length - 1];
-  // No term beside it: the reason carries the normal form, and reduction is no rule.
-  assert.equal(close.term, undefined);
+  // The left carries the normal form; the right is only the type.
   assert.equal(close.step?.k, 'done');
-  assert.equal(
-    close.step && texOfDerived(close.step, close),
-    '\\textbf{succ}\\,(\\textbf{succ}\\,\\textbf{zero}){:}\\textit{Nat}',
-  );
+  assert.equal(texOfTerm(close.term!, 0, close), '\\textbf{succ}\\,(\\textbf{succ}\\,\\textbf{zero})');
+  assert.equal(close.step && texOfDerived(close.step, close), '\\textit{Nat}');
   // A root that was already normal says it once, with its rule, and stops.
   const normal = traced('= \\x : Nat @twice(@succ(), x)\n').lines;
   assert.equal(normal[normal.length - 1].step?.k, 'typed');
+});
+
+test('(conv) keeps the path, so a nested abst is not attributed to its body', () => {
+  // Without this, a (conv) around the root made every path one index too deep, and (abst)
+  // for `\x : X x` was printed as though it settled the bare variable `x`.
+  const src =
+    '@List : * -> *\n  = \\X : * X\n\n' +
+    '@one : Nat\n  = (\\X : * \\x : X x) (List Nat) @zero()\n';
+  const { lines } = traced(src);
+  const abst = lines.find((l) => l.step?.k === 'typed' && l.step.rule === 'abst');
+  assert.ok(abst?.step?.k === 'typed');
+  if (abst?.step?.k !== 'typed') return;
+  assert.equal(abst.step.term.t, 'lam');
+  assert.deepEqual(abst.step.path, [0, 0, 0]);
+  assert.equal(texOfTerm(abst.step.term, 0, abst, abst.step.path).includes('\\lambda'), true);
 });
 
 test('every line of terms ends under a type, however the root was written', () => {
@@ -388,5 +406,36 @@ test('(conv) lets a type written as a redex stand where its contractum was wante
   assert.equal(
     typed(`${LIST}@one : Nat\n  = (\\X : * \\x : X x) (List Nat) @zero()\n`),
     'Nat',
+  );
+});
+
+// ---- types depending on terms (the last edge) ----------------------------------------
+
+const VEC = '@Vec : Nat -> *\n  = \\n : Nat Nat\n\n';
+
+test('(*, $) forms a kind indexed by a term', () => {
+  assert.equal(typed('@Vec : Nat -> *\n  = \\n : Nat Nat\n'), 'Nat -> *');
+  assert.equal(typed(`${VEC}= Vec @zero()\n`), 'fault: this is a type, where a term belongs');
+});
+
+test('a binder over a term may occur in the codomain, which is dependency', () => {
+  assert.equal(typed(`${VEC}= \\n : Nat \\x : Vec n x\n`), '&n : Nat Vec n -> Vec n');
+});
+
+test('applying a dependent function substitutes the argument into the codomain', () => {
+  const src =
+    VEC +
+    '@idV : &n : Nat Vec n -> Vec n\n' +
+    '  = \\n : Nat \\x : Vec n x\n\n' +
+    '= @idV() @zero() @zero()\n';
+  assert.equal(typed(src), 'Vec @zero()');
+});
+
+test('(conv) identifies indices that reduce to the same term', () => {
+  assert.equal(typed(`${VEC}x : Vec ((\\k : Nat k) @zero()) = x\n`), 'Vec ((\\k : Nat k) @zero())');
+  // Declared at the contractum of the index: conversion has to reduce inside the type.
+  assert.equal(
+    typed(`${VEC}@z : Vec @zero()\n  x : Vec ((\\k : Nat k) @zero()) = x\n`),
+    'Vec @zero()',
   );
 });

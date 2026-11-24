@@ -19,15 +19,13 @@
  * context needs no step of its own.
  *
  * One set of rules for every level, which is what a pure type system is. What a system of
- * the λ-cube *is* is then the pairs of sorts (form) will take, and this one takes three:
+ * the λ-cube *is* is then the pairs of sorts (form) will take, and this one takes all four —
+ * the Calculus of Constructions:
  *
- *   (*,*)   a term from a term    `Nat -> Nat`
+ *   (*,*)   a term from a term    `Nat -> Nat`, and `&n : Nat (Vec n)` when the binder is live
  *   ($,*)   a term from a type    `ΠX.X -> X`
  *   ($,$)   a type from a type    `* -> *`
- *
- * The fourth, (*,$), would be a type indexed by a term, which is a larger system again.
- * Leaving it out is what keeps this λω: terms may depend on types and types on types, and
- * nothing anywhere depends on a term.
+ *   (*,$)   a type from a term    `Nat -> *`, and `&n : Nat *`
  *
  * The point of returning a tree rather than a type is that the derivation is the thing a
  * reader is shown, so Γ growing as the checker goes under a binder is visible rather than
@@ -49,7 +47,6 @@
 import {
   at,
   conv,
-  isArrow,
   isKind,
   isSort,
   levelOf,
@@ -57,7 +54,6 @@ import {
   pi,
   sameTerm,
   showTerm,
-  sortOf,
   subst,
   substMany,
   weak,
@@ -72,8 +68,8 @@ import {
 
 export type Rule = 'sort' | 'var' | 'appl' | 'abst' | 'form' | 'const' | 'conv';
 
-/** The pairs of sorts a `&` may be built over, which is the whole of what λω is. */
-const BINDS: ReadonlySet<string> = new Set(['*,*', '$,*', '$,$']);
+/** The pairs of sorts a `&` may be built over: every edge of the cube, which is CoC. */
+const BINDS: ReadonlySet<string> = new Set(['*,*', '$,*', '$,$', '*,$']);
 
 /** One node: the judgement it concludes, the rule that concluded it, and what it rests on. */
 export interface Deriv {
@@ -114,22 +110,30 @@ export type Derived =
   /** The free variables the term line declared, which is Γ before anything is derived. */
   | { k: 'ctx'; ctx: Param[] }
   /** A binder opened: its name entering Γ, which is where its annotation went. */
-  | { k: 'bind'; param: Param }
+  | { k: 'bind'; param: Param; path: Path }
   /** A subterm settled: the rule, the subterm as it stood, where it stood, and its type. */
   | { k: 'typed'; rule: Rule; term: Term; path: Path; type: Type }
   /** The term in normal form, under the type it kept. No rule, because reduction is none. */
   | { k: 'done'; term: Term; type: Type };
 
 /**
- * One line of a trace: what was derived, and what the term became because of it.
+ * One line of a trace: the term as it stands, and the step about to be applied to it.
  *
- * Both can be absent, and each absence means something. The first line of a closed term has
- * no `step`, since there is no context to state; the last has no `term`, since its `step`
- * already carries the whole of it.
+ * Reading across says "from this term, apply that". The left is the term *before* the step;
+ * the next line's left is what applying it produced. `focus` is the subterm the step
+ * concerns, so the renderer can mark it on the left. A closed term has no opening context
+ * line; a term that reduced at the root ends on a `done` line that carries the normal form.
  */
 export interface Line {
   term?: Term;
   step?: Derived;
+  /** Where in `term` the step is acting, when the step is about a subterm. */
+  focus?: Path;
+  /**
+   * Mark only the binder head `x:σ` at `focus`, not the whole binder — what a (var) from
+   * opening a lambda is about.
+   */
+  focusAnn?: boolean;
   /** Binders whose annotation has moved into Γ by this line, by path. */
   bare: ReadonlySet<string>;
   /** Constants whose type is settled by this line. */
@@ -211,9 +215,10 @@ function typeNames(ctx: Param[], t: Term, delta: Delta, into = new Set<string>()
 /**
  * A derivation as a column of terms beside a column of reasons.
  *
- * The left is the whole term, once per line, as it stands. The right is the one thing that
- * line derived. They are a pair: each line's term is what the term became *because of* that
- * line's step, so reading across says "the term is now this, because that".
+ * The left is the whole term, once per line, as it stands *before* the step on the right.
+ * The right is the rule about to be applied. Reading across says "from this term, apply
+ * that"; the next line's left is what applying it produced. The subterm the rule concerns
+ * is named by `focus`, so the renderer can mark it on the left.
  *
  * Three kinds of step move the term along, and between them they take it from what was
  * written to its normal form:
@@ -233,6 +238,9 @@ function typeNames(ctx: Param[], t: Term, delta: Delta, into = new Set<string>()
  *
  * The walk is leftmost-outermost, so the lines read in the order the term reads, and a
  * subterm is settled only once its own parts are.
+ *
+ * (conv) re-types the same term, so its premise keeps the path: an extra index would point
+ * into a child the term does not have, and every rule below it would land one level too deep.
  */
 export function trace(d: Deriv, delta: Delta): Trace {
   const lines: Line[] = [];
@@ -243,17 +251,36 @@ export function trace(d: Deriv, delta: Delta): Trace {
   let current = d.term;
   let cut = false;
 
-  const line = (term: Term | undefined, step?: Derived) =>
-    lines.push({ term, step, bare: new Set(bare), known: new Set(known), types });
+  const line = (term: Term | undefined, step?: Derived, focus?: Path, focusAnn?: boolean) =>
+    lines.push({
+      term,
+      step,
+      focus,
+      focusAnn,
+      bare: new Set(bare),
+      known: new Set(known),
+      types,
+    });
 
-  line(current, d.ctx.length > 0 ? { k: 'ctx', ctx: d.ctx } : undefined);
+  // Free-variable typings open the column when there are any; a closed term has nothing to
+  // state, so it starts on the first binder or the first settled subterm instead.
+  if (d.ctx.length > 0) line(current, { k: 'ctx', ctx: d.ctx });
 
   const visit = (node: Deriv, path: Path, root: boolean) => {
     if (node.term.t === 'lam') {
+      // Left still carries the annotation; only `x:σ` is marked, matching the (var) on the right.
+      line(
+        current,
+        { k: 'bind', param: { name: node.term.param, type: node.term.type }, path },
+        path,
+        true,
+      );
       bare.add(path.join('.'));
-      line(current, { k: 'bind', param: { name: node.term.param, type: node.term.type } });
     }
-    node.premises.forEach((p, i) => visit(p, [...path, i], false));
+    node.premises.forEach((p, i) => {
+      // (conv) concludes about the same term its premise did, so the path does not deepen.
+      visit(p, node.rule === 'conv' ? path : [...path, i], false);
+    });
 
     // A variable's type came from Γ, and what stands above this derivation belongs to the
     // one a level up. Neither says anything a line here could carry.
@@ -261,35 +288,34 @@ export function trace(d: Deriv, delta: Delta): Trace {
     // A definition written as a bare name is a constant like any other, and settles once.
     const named = node.term.t === 'const' || node.rule === 'const' ? nameOf(node.term) : undefined;
     const repeat = named !== undefined && known.has(named);
-    if (named !== undefined) known.add(named);
 
     // What the rule concluded about, as it stands now: its own parts are settled, it is not.
     const shown = at(current, path) ?? node.term;
     const done = normaliseAt(current, path, delta);
     cut ||= done.cut;
-    // Unfolding brings in constants the derivation never walked over. They arrive settled,
-    // having been checked where they were defined, so they are written as names from here.
-    for (const name of constsIn(at(done.term, path))) known.add(name);
     // The path comes along because the subterm is written against what has been settled,
     // and what has been settled is named by where it is in the whole term.
     const step: Derived = { k: 'typed', rule: node.rule, term: shown, path, type: node.type };
 
-    // Typing a subterm and contracting it are one event, so they are one line: the reason
-    // names the call it settled, and the term beside it is what that call became.
+    // Typing a subterm and contracting it are one event, so they are one line: the left is
+    // the term before, the reason names what was settled, and the next left is what it became.
+    const before = current;
     const moved = JSON.stringify(done.term) !== JSON.stringify(current);
     current = done.term;
     // A constant met twice is the variable case again: its type was stated the first time,
-    // and if it did not unfold either then the line would change neither column. The root
-    // is written whatever it does, since it is where the type of the whole term is given.
-    if (!root && repeat && !moved) return;
-    // The last reason carries the whole term already, so repeating it on the left would say
-    // nothing — unless the root was itself a redex, where the left is the only place the
-    // normal form can appear at all.
-    line(root && !moved ? undefined : current, step);
-    // A reason is about the subterm the rule was applied to, so where the root contracted it
-    // is about the term before. Reduction preserves the type, so the normal form can be put
-    // under it with nothing to justify, and the column still ends on what the term now is.
-    if (root && moved) line(undefined, { k: 'done', term: current, type: node.type });
+    // and if it did not unfold either then the line would change neither column. Only (const)
+    // itself is skipped — a (conv) wrapping the same name still has something new to say.
+    // The root is written whatever it does, since it is where the type of the whole term is given.
+    if (!root && node.rule === 'const' && repeat && !moved) return;
+    // Known is updated after the line: the left still shows brackets on the call being settled.
+    line(before, step, path);
+    if (named !== undefined) known.add(named);
+    // Unfolding brings in constants the derivation never walked over. They arrive settled,
+    // having been checked where they were defined, so they are written as names from here.
+    for (const name of constsIn(at(done.term, path))) known.add(name);
+    // Reduction preserves the type, so the normal form can be put under it with nothing to
+    // justify. The left carries the form; the right repeats the typing for the column's end.
+    if (root && moved) line(current, { k: 'done', term: current, type: node.type });
   };
 
   visit(d, [], true);
@@ -394,7 +420,9 @@ function infer(ctx: Param[], term: Term, delta: Delta): Deriv {
       const inner = [...ctx, { name: term.param, type: term.from }];
       const to = infer(inner, term.to, delta);
       sortIn(inner, term.to, to.type);
-      const s = binds(ctx, term, sortOf(term.from), sortOf(term.to));
+      // The sorts are what the premises derived, not a guess from the shape: a kind can be
+      // an application now (`Vec n : *`, `F zero : * -> *`), and only checking sees that.
+      const s = binds(ctx, term, asSort(from.type), asSort(to.type));
       return { rule: 'form', ctx, term, type: { t: 'sort', s }, premises: [from, to] };
     }
 
@@ -404,9 +432,11 @@ function infer(ctx: Param[], term: Term, delta: Delta): Deriv {
       sortIn(ctx, term.type, annot.type);
       const inner = [...ctx, { name: term.param, type: term.type }];
       const body = infer(inner, term.body, delta);
-      // The `&` it builds has to be one this system will take, which is the same condition
-      // (pi) applies: an abstraction and the type of one are formed by the same rule.
-      binds(ctx, term, sortOf(term.type), sortOf(body.type));
+      // (abst) builds a `&`, so the same pairs (form) takes have to allow it — and the sort
+      // of the body's type is checked, not guessed, for the same reason as above.
+      const ofBody = infer(inner, body.type, delta);
+      sortIn(inner, body.type, ofBody.type);
+      binds(ctx, term, asSort(annot.type), asSort(ofBody.type));
       return {
         rule: 'abst',
         ctx,
@@ -445,13 +475,14 @@ function infer(ctx: Param[], term: Term, delta: Delta): Deriv {
           ? `this is a type, where a term of type ${showTerm(over.from)} was wanted`
           : `this has type ${showTerm(arg.type)}, where an argument of type ${showTerm(over.from)} was wanted`;
       const argAt = byConv(ctx, term.arg, arg, over.from, delta, why);
-      // Substituting is what instantiating is; where the binder is dead it changes nothing,
-      // which is why an arrow needs no case of its own.
+      // Substituting is what dependency is: the argument reaches every annotation the
+      // codomain wrote in terms of the binder. A dead binder is still substituted, which
+      // changes nothing and keeps one rule for arrows and for `&n : Nat (Vec n)` alike.
       return {
         rule: 'appl',
         ctx,
         term,
-        type: isArrow(over) ? over.to : subst(over.to, over.param, term.arg),
+        type: subst(over.to, over.param, term.arg),
         premises: [fnAt, argAt],
       };
     }
@@ -499,18 +530,21 @@ function sortIn(ctx: Param[], term: Term, type: Type): void {
   }
 }
 
+/** The sort a checked premise came out at, or nothing if it was not a sort at all. */
+const asSort = (type: Type): Sort | undefined => (type.t === 'sort' ? type.s : undefined);
+
 /**
  * That a `&` over these two sorts is one this system builds.
  *
  * A sort of nothing is `$` standing where a type belongs, which is the top of the ladder
- * being asked for something above it. The pair left out is (*,$), a type indexed by a term.
+ * being asked for something above it. Every other pair is on the cube.
  */
 function binds(ctx: Param[], term: Term, s1: Sort | undefined, s2: Sort | undefined): Sort {
   if (!s1 || !s2) {
     return stuck(ctx, term, 'this is the sort of a kind, and nothing is above it');
   }
   if (!BINDS.has(`${s1},${s2}`)) {
-    return stuck(ctx, term, 'this is a type that depends on a term, which is a larger system than this one');
+    return stuck(ctx, term, `no rule builds a type over ${s1} and ${s2}`);
   }
   return s2;
 }

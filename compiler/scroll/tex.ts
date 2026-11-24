@@ -98,6 +98,10 @@ export interface Display {
   known: ReadonlySet<string>;
   /** Names standing for types, which are the ones set in italics. */
   types: ReadonlySet<string>;
+  /** Subterm the current step is acting on; the printer marks it for the reader. */
+  focus?: Path;
+  /** Mark only the binder head `x:σ` at `focus`, not the whole binder. */
+  focusAnn?: boolean;
 }
 
 /**
@@ -123,43 +127,68 @@ export interface Display {
  */
 const NONE: ReadonlySet<string> = new Set();
 
-const bareless = (d?: Display): Display | undefined => d && { ...d, bare: NONE };
+const bareless = (d?: Display): Display | undefined =>
+  d && { ...d, bare: NONE, focus: undefined, focusAnn: undefined };
+
+const atFocus = (path: Path, d?: Display) =>
+  !!d?.focus && d.focus.join('.') === path.join('.');
+
+/** Mark the focused subterm so KaTeX can paint it; `trust` lets `\htmlClass` through. */
+const mark = (tex: string, path: Path, d?: Display): string =>
+  atFocus(path, d) && !d?.focusAnn ? `\\htmlClass{term-focus}{${tex}}` : tex;
+
+const markAnn = (tex: string, path: Path, d?: Display): string =>
+  atFocus(path, d) && d?.focusAnn ? `\\htmlClass{term-focus}{${tex}}` : tex;
 
 export function texOfTerm(t: Term, prec = 0, d?: Display, path: Path = []): string {
   const down = (i: number) => [...path, i];
   const wrap = (s: string, at: number) => (prec > at ? `(${s})` : s);
   const face = (name: string): Face => (!d || d.types.has(name) ? 'italic' : 'plain');
+  let out: string;
   switch (t.t) {
     // Ordinary rather than binary, or KaTeX spaces it as though something were either side.
     case 'sort':
       // `$` is not in the grammar, but a derivation that reaches a kind still has to print
       // the sort it has, and the author's name for that sort is the one that stuck.
-      return t.s === '*' ? '\\mathord{\\ast}' : '\\$';
+      out = t.s === '*' ? '\\mathord{\\ast}' : '\\$';
+      break;
     case 'var':
-      return texOfName(t.name, face(t.name));
+      out = texOfName(t.name, face(t.name));
+      break;
     case 'lam': {
       // The annotation is not on the path, so it is written with none: the binders `bare`
       // names are the ones in the term, and a path from here would land on the wrong one.
       const ann = d?.bare.has(path.join('.')) ? '' : `{:}${texOfTerm(t.type, 1, bareless(d))}`;
-      return wrap(`\\lambda ${texOfName(t.param, face(t.param))}${ann}.${texOfTerm(t.body, 0, d, down(0))}`, 0);
+      // A (var) from opening the binder marks `x:σ` only, matching the reason on the right.
+      const head = markAnn(`${texOfName(t.param, face(t.param))}${ann}`, path, d);
+      out = wrap(`\\lambda ${head}.${texOfTerm(t.body, 0, d, down(0))}`, 0);
+      break;
     }
     case 'pi': {
       if (isArrow(t)) {
-        return wrap(`${texOfTerm(t.from, 2, d, down(0))} \\to ${texOfTerm(t.to, 1, d, down(1))}`, 1);
+        out = wrap(`${texOfTerm(t.from, 2, d, down(0))} \\to ${texOfTerm(t.to, 1, d, down(1))}`, 1);
+      } else {
+        const ann = isStar(t.from) ? '' : `{:}${texOfTerm(t.from, 1, d, down(0))}`;
+        const head = markAnn(`${texOfName(t.param, 'italic')}${ann}`, path, d);
+        out = wrap(`\\Pi ${head}.${texOfTerm(t.to, 0, d, down(1))}`, 0);
       }
-      const ann = isStar(t.from) ? '' : `{:}${texOfTerm(t.from, 1, d, down(0))}`;
-      return wrap(`\\Pi ${texOfName(t.param, 'italic')}${ann}.${texOfTerm(t.to, 0, d, down(1))}`, 0);
+      break;
     }
     case 'const': {
       const name = texOfName(t.name, d?.types.has(t.name) ? 'italic' : 'bold');
       // A settled constant of no arguments is a name, and a name takes no brackets. One
       // with arguments keeps them, which also keeps it an atom needing none around it.
-      if (t.args.length === 0 && d?.known.has(t.name)) return name;
-      return `${name}(${t.args.map((a, i) => texOfTerm(a, 0, d, down(i))).join(',\\,')})`;
+      out =
+        t.args.length === 0 && d?.known.has(t.name)
+          ? name
+          : `${name}(${t.args.map((a, i) => texOfTerm(a, 0, d, down(i))).join(',\\,')})`;
+      break;
     }
     case 'app':
-      return wrap(`${texOfTerm(t.fn, 2, d, down(0))}\\,${texOfTerm(t.arg, 3, d, down(1))}`, 2);
+      out = wrap(`${texOfTerm(t.fn, 2, d, down(0))}\\,${texOfTerm(t.arg, 3, d, down(1))}`, 2);
+      break;
   }
+  return mark(out, path, d);
 }
 
 /**
@@ -172,7 +201,14 @@ export function texOfTerm(t: Term, prec = 0, d?: Display, path: Path = []): stri
  * KaTeX is told never to.
  */
 const inline = (tex: string) =>
-  katex.renderToString(tex, { displayMode: false, output: 'html', throwOnError: false });
+  katex.renderToString(tex, {
+    displayMode: false,
+    output: 'html',
+    throwOnError: false,
+    // `\htmlClass{term-focus}{…}` marks the subterm the current step is acting on.
+    trust: (ctx) => ctx.command === '\\htmlClass' && ctx.class === 'term-focus',
+    strict: (code: string) => (code === 'htmlExtension' ? 'ignore' : 'warn'),
+  });
 
 /** The head of a definition: the constant and the type declared for it. */
 export const renderHead = (name: string, declared?: Type) =>
@@ -212,9 +248,11 @@ const label = (rule: Rule) => `{\\scriptstyle(\\textit{${RULE[rule]}})}\\;\\;`;
 /**
  * What a line derived: the rule, and then the one thing it added.
  *
- * The rule comes first because it is the reason and the rest is the claim. Nothing here
- * writes Γ out except the opening line, and nothing writes the whole term except the last,
- * since the term is in the other column.
+ * The rule comes first because it is the reason and the rest is the claim. For a settled
+ * subterm the left already marks the term, so the reason carries only the type — except
+ * (var), whose claim *is* the typing `x:σ`. The opening context and a binder opened are
+ * that case. The closing line of a contracted root is only the type too: the normal form
+ * is already on the left.
  */
 export function texOfDerived(step: Derived, d: Display): string {
   switch (step.k) {
@@ -223,10 +261,9 @@ export function texOfDerived(step: Derived, d: Display): string {
     case 'bind':
       return `${label('var')}${texOfParam(step.param.name, step.param.type)}`;
     case 'typed':
-      // Written from where it stands, so the binders `d` calls bare are the ones that are.
-      return `${label(step.rule)}${texOfTerm(step.term, 0, d, step.path)}{:}${texOfTerm(step.type)}`;
+      return `${label(step.rule)}${texOfTerm(step.type)}`;
     case 'done':
-      return `${texOfTerm(step.term, 0, d)}{:}${texOfTerm(step.type)}`;
+      return texOfTerm(step.type);
   }
 }
 

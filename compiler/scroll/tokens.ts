@@ -5,8 +5,8 @@
  *
  *   @name   const       a constant; in a term it is called, in prose it is set bold
  *   #name   underline   underlined
- *   \name   lambda      a binder in a term; in prose, the name set as mathematics
- *   &name   all         a binder in a type, abstracting over a type or over a term
+ *   \name   lambda      a binder in a term; in prose, maths / code / raw with the `\`
+ *   &name   all         a binder in a type; in prose, a translucent red highlight
  *
  * A sigil is only a sigil when an identifier follows it immediately, so `# hash` and a lone
  * `@` are plain text and a sentence can end in a colon. `\` followed by anything that cannot

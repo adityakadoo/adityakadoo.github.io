@@ -99,14 +99,18 @@ test('a base type has to be declared, because no type anywhere is inferred', () 
   broken('@Nat : *\n\n= \\x : Blah x\n', E.UNKNOWN_TYPE);
 });
 
-test('a star may be built into a kind, and a term may not', () => {
+test('a star may be built into a kind, indexed by a type or by a term', () => {
   assert.deepEqual(parseScroll('@Nat : *\n').blocks.length, 1);
-  // A kind is a type of types, so these are the types an operator can be declared at.
-  for (const kind of ['@P : * -> *\n', '@P : &X : * *\n', '@P : (* -> *) -> *\n']) {
+  // A kind is a type of types: over a type, over a kind, or over a term (the last edge).
+  for (const kind of [
+    '@P : * -> *\n',
+    '@P : &X : * *\n',
+    '@P : (* -> *) -> *\n',
+    '@P : Nat -> *\n',
+    '@P : &n : Nat *\n',
+  ]) {
     assert.ok(parseScroll(`@Nat : *\n\n${kind}`), kind);
   }
-  // `Nat -> *` is a kind indexed by a term, which is a larger system than this one.
-  broken('@Nat : *\n\n@P : Nat -> *\n', E.BAD_TYPE);
 });
 
 test('a "&" over a term is an arrow, the binder being one the body can never use', () => {
