@@ -3,17 +3,17 @@ import { test } from 'node:test';
 import type { Block } from '../scroll/ast';
 import { check, lookup, trace, type Deriv } from '../scroll/check';
 import { parseScroll } from '../scroll/parse';
-import { arrow, pi, reduceOnce, sameTerm, showTerm, v, STAR, type Type } from '../scroll/term';
+import { arrow, pi, reduceOnce, sameTerm, showTerm, v, TYPE0, type Type } from '../scroll/term';
 import { texOfDerived, texOfTerm } from '../scroll/tex';
 
 /** A `&` over a type, which is what the old two-layer grammar called a forall. */
-const all = (param: string, body: Type): Type => pi(param, STAR, body);
+const all = (param: string, body: Type): Type => pi(param, TYPE0, body);
 /** A declared type name, which is a variable like any other now. */
 const base = v;
 
 const N = base('Nat');
 const PRE =
-  '@Nat : *\n\n@B : *\n\n@zero : Nat\n\n@succ : Nat -> Nat\n\n' +
+  '@Nat : Type<0>\n\n@B : Type<0>\n\n@zero : Nat\n\n@succ : Nat -> Nat\n\n' +
   '@two : Nat\n  = @succ() (@succ() @zero())\n\n' +
   '@twice : Nat\n  f : Nat -> Nat, x : Nat = f (f x)\n\n';
 
@@ -191,6 +191,8 @@ test('the walk is leftmost, so the lines read in the order the term reads', () =
 
 test('a binder gives up its annotation to the context, and the term comes back without it', () => {
   assert.deepEqual(written('= \\x : Nat x\n'), [
+    // Opening line: the written term, no focus, empty right (no free variables).
+    '\\lambda x{:}\\textit{Nat}.x | ',
     // Only `x:Nat` is marked, matching the (var) typing on the right.
     '\\lambda \\htmlClass{term-focus}{x{:}\\textit{Nat}}.x | {\\scriptstyle(\\textit{var})}\\;\\;x{:}\\textit{Nat}',
     // Next left has lost the annotation; (abst) settles the whole term, reason is the type.
@@ -199,8 +201,9 @@ test('a binder gives up its annotation to the context, and the term comes back w
 });
 
 test('binders are opened outermost first, each on its own line', () => {
-  // A closed term has no context line; it starts on the first binder.
+  // A closed term still opens on the written term; binders follow.
   assert.deepEqual(reasons('= \\f : Nat -> Nat \\x : Nat f x\n'), [
+    '-',
     'bind f',
     'bind x',
     'appl',
@@ -209,12 +212,16 @@ test('binders are opened outermost first, each on its own line', () => {
   ]);
 });
 
-test('the context is stated once, on the opening line, and no line carries a turnstile', () => {
+test('the opening line is always the written term; free vars fill the right when present', () => {
   const { lines } = traced('f : Nat -> Nat, x : Nat = f x\n');
   const [opening] = lines;
   assert.equal(opening.step?.k, 'ctx');
-  // A closed term has no context to state, so it starts on the first binder.
-  assert.equal(traced('= \\x : Nat x\n').lines[0].step?.k, 'bind');
+  assert.equal(opening.focus, undefined);
+  // A closed term still opens on the term, with an empty right.
+  const closed = traced('= \\x : Nat x\n').lines[0];
+  assert.equal(closed.step, undefined);
+  assert.equal(closed.focus, undefined);
+  assert.ok(closed.term);
   for (const l of lines) {
     const tex = l.step ? texOfDerived(l.step, l) : '';
     assert.ok(!tex.includes('vdash'), tex);
@@ -229,7 +236,7 @@ test('a reason names its rule before the one thing it adds', () => {
 });
 
 test('a bound name arrives in the context with the type it was written with', () => {
-  const [bind] = traced('= \\x : Nat x\n').lines;
+  const bind = traced('= \\x : Nat x\n').lines[1];
   assert.equal(bind.step?.k, 'bind');
   if (bind.step?.k !== 'bind') return;
   assert.deepEqual(bind.step.param, { name: 'x', type: N });
@@ -237,11 +244,13 @@ test('a bound name arrives in the context with the type it was written with', ()
 
 test('a settled constant of no arguments is a name, so it gives up its brackets', () => {
   const lines = written('= @twice(@succ(), @zero())\n');
+  // Opening line is the written term with an empty right; settling starts on the next.
+  assert.ok(lines[0].endsWith(' | '), lines[0]);
   // The call being settled still carries brackets on the left.
-  assert.ok(lines[0].includes('\\textbf{succ}()'), lines[0]);
+  assert.ok(lines[1].includes('\\textbf{succ}()'), lines[1]);
   // Once (const) has given `succ` its type, the next left writes it as a name.
-  assert.ok(lines[1].includes('\\textbf{succ},'), lines[1]);
-  assert.ok(!lines[1].includes('\\textbf{succ}(),'), lines[1]);
+  assert.ok(lines[2].includes('\\textbf{succ},'), lines[2]);
+  assert.ok(!lines[2].includes('\\textbf{succ}(),'), lines[2]);
 });
 
 test('settling a call contracts it, so the column of terms ends at a normal form', () => {
@@ -257,6 +266,7 @@ test('settling a call contracts it, so the column of terms ends at a normal form
 test('a constant met twice gets one line, like a variable, when it does not unfold', () => {
   // `succ` is an axiom, so neither occurrence contracts and the second says nothing new.
   assert.deepEqual(reasons('= @succ() (@succ() @zero())\n'), [
+    '-',
     'const',
     'const',
     'appl',
@@ -289,8 +299,8 @@ test('(conv) keeps the path, so a nested abst is not attributed to its body', ()
   // Without this, a (conv) around the root made every path one index too deep, and (abst)
   // for `\x : X x` was printed as though it settled the bare variable `x`.
   const src =
-    '@List : * -> *\n  = \\X : * X\n\n' +
-    '@one : Nat\n  = (\\X : * \\x : X x) (List Nat) @zero()\n';
+    '@List : Type<0> -> Type<0>\n  = \\X : Type<0> X\n\n' +
+    '@one : Nat\n  = (\\X : Type<0> \\x : X x) (List Nat) @zero()\n';
   const { lines } = traced(src);
   const abst = lines.find((l) => l.step?.k === 'typed' && l.step.rule === 'abst');
   assert.ok(abst?.step?.k === 'typed');
@@ -322,23 +332,27 @@ test('a constant arriving from an unfolding is settled, having been checked wher
 
 // ---- the second order ---------------------------------------------------------------------
 
-const ID = '@id : &X : * X -> X\n  = \\X : * \\x : X x\n\n';
+const ID = '@id : &X : Type<0> X -> X\n  = \\X : Type<0> \\x : X x\n\n';
+/** Universe-polymorphic identity: Nat : Type<0> = Sort<1>, so call at level 1. */
+const IDU = '@id<u> : &X : Sort<u> X -> X\n  = \\X : Sort<u> \\x : X x\n\n';
+/** Identity over Prop — impredicative, so it can be applied to its own type. */
+const IDP = '@id : &X : Prop X -> X\n  = \\X : Prop \\x : X x\n\n';
 
-test('a binder annotated "*" abstracts over a type, and (abst) gives it a Pi', () => {
-  assert.equal(typed('= \\X : * \\x : X x\n'), '&X : * X -> X');
+test('a binder annotated Type<0> abstracts over a type, and (abst) gives it a Pi', () => {
+  assert.equal(typed('= \\X : Type<0> \\x : X x\n'), '&X : Type<0> X -> X');
   // The same four rules as before: a type binder is an abstraction like any other.
-  assert.deepEqual(rules(treeOf('= \\X : * \\x : X x\n')), ['abst', 'abst', 'var']);
+  assert.deepEqual(rules(treeOf('= \\X : Type<0> \\x : X x\n')), ['abst', 'abst', 'var']);
 });
 
 test('(appl) over a type instantiates the Pi it is applied to', () => {
   assert.equal(typed(`${ID}= @id() Nat\n`), 'Nat -> Nat');
   assert.equal(typed(`${ID}= @id() Nat @zero()\n`), 'Nat');
-  // Impredicative: a Pi may be instantiated at a Pi, itself included.
-  assert.equal(typed(`${ID}= @id() (&X : * X -> X) @id()\n`), '&X : * X -> X');
+  // Impredicative into Prop: a Pi over Prop may be instantiated at a Pi, itself included.
+  assert.equal(typed(`${IDP}= @id() (&X : Prop X -> X) @id()\n`), '&X : Prop X -> X');
 });
 
 test('a Pi wants a type and an arrow wants a term, and neither takes the other', () => {
-  assert.equal(typed(`${ID}= @id() @zero()\n`), 'fault: this is a term, where the type * was wanted');
+  assert.equal(typed(`${ID}= @id() @zero()\n`), 'fault: this is a term, where the type Type<0> was wanted');
   assert.equal(
     typed('x : Nat = @succ() Nat\n'),
     'fault: this is a type, where a term of type Nat was wanted',
@@ -353,48 +367,48 @@ test('a "&" over a term is the arrow it was always a way of writing', () => {
 
 test('a Pi is equal up to the name it binds', () => {
   // Declared with one name, defined with another, and the comparison still goes through.
-  assert.equal(typed('@id : &Y : * Y -> Y\n  = \\X : * \\x : X x\n'), '&X : * X -> X');
+  assert.equal(typed('@id : &Y : Type<0> Y -> Y\n  = \\X : Type<0> \\x : X x\n'), '&X : Type<0> X -> X');
   assert.ok(sameTerm(all('X', arrow(base('X'), base('X'))), all('Y', arrow(base('Y'), base('Y')))));
 });
 
-test('a param annotated "*" opens a type variable, for the params after it and the term', () => {
-  assert.equal(typed('X : *, x : X = x\n'), 'X');
+test('a param annotated Type<0> opens a type variable, for the params after it and the term', () => {
+  assert.equal(typed('X : Type<0>, x : X = x\n'), 'X');
   // A constant can take one too, and what is put in reaches its declared type.
-  const AP = '@ap : Y\n  X : *, Y : *, f : X -> Y, x : X = f x\n\n';
+  const AP = '@ap : Y\n  X : Type<0>, Y : Type<0>, f : X -> Y, x : X = f x\n\n';
   assert.equal(typed(`${AP}= @ap(Nat, Nat, @succ(), @zero())\n`), 'Nat');
   assert.equal(typed(`${AP}g : Nat -> B, n : Nat = @ap(Nat, B, g, n)\n`), 'B');
   assert.equal(
     typed(`${AP}= @ap(@zero(), Nat, @succ(), @zero())\n`),
-    'fault: this has type Nat, where "X" of "@ap" is *',
+    'fault: this has type Nat, where "X" of "@ap" is Type<0>',
   );
 });
 
 test('a type may stand inside a term but not be the whole of one', () => {
-  assert.equal(typed('X : *, x : X = X\n'), 'fault: this is a type, where a term belongs');
+  assert.equal(typed('X : Type<0>, x : X = X\n'), 'fault: this is a type, where a term belongs');
   assert.equal(typed('= Nat\n'), 'fault: this is a type, where a term belongs');
 });
 
 test('instantiating substitutes into the annotations the body carries', () => {
-  const b = lastTerm(PRE + '= (\\X : * \\x : X x) Nat\n');
+  const b = lastTerm(PRE + '= (\\X : Type<0> \\x : X x) Nat\n');
   const { steps } = { steps: [b.term, reduceOnce(b.term, b.delta)!] };
   assert.equal(texOfTerm(steps[1]), '\\lambda x{:}\\textit{Nat}.x');
 });
 
 test('a binder that would catch a type going in is moved aside first', () => {
   // Instantiating the outer binder at `X` would otherwise let the inner one capture it.
-  const b = lastTerm(`${PRE}X : * = (\\Y : * \\X : * \\f : Y -> X f) X\n`);
+  const b = lastTerm(`${PRE}X : Type<0> = (\\Y : Type<0> \\X : Type<0> \\f : Y -> X f) X\n`);
   const once = reduceOnce(b.term, b.delta)!;
   // The inner binder was `X` too, and `X` is what went in, so it stood aside as `X_1`.
-  assert.equal(texOfTerm(once), '\\lambda X_{1}{:}\\mathord{\\ast}.\\lambda f{:}X \\to X_{1}.f');
+  assert.equal(texOfTerm(once), '\\lambda X_{1}{:}\\textbf{Type}_{0}.\\lambda f{:}X \\to X_{1}.f');
 });
 
 
 // ---- types depending on types --------------------------------------------------------
 
-const LIST = '@List : * -> *\n  = \\X : * X\n\n';
+const LIST = '@List : Type<0> -> Type<0>\n  = \\X : Type<0> X\n\n';
 
-test('a kind is a type of types, so * -> * may be declared and inhabited', () => {
-  assert.equal(typed('@List : * -> *\n  = \\X : * X\n'), '* -> *');
+test('a kind is a type of types, so Type<0> -> Type<0> may be declared and inhabited', () => {
+  assert.equal(typed('@List : Type<0> -> Type<0>\n  = \\X : Type<0> X\n'), 'Type<0> -> Type<0>');
   assert.equal(typed(`${LIST}= List Nat\n`), 'fault: this is a type, where a term belongs');
 });
 
@@ -402,19 +416,19 @@ test('(conv) lets a type written as a redex stand where its contractum was wante
   // List Nat reduces to Nat, so a term of type Nat has type List Nat too.
   assert.equal(typed(`${LIST}x : List Nat = x\n`), 'List Nat');
   // The derived type is still written List Nat; conversion is what lets zero fill it.
-  assert.equal(typed(`${LIST}= (\\X : * \\x : X x) (List Nat) @zero()\n`), 'List Nat');
+  assert.equal(typed(`${LIST}= (\\X : Type<0> \\x : X x) (List Nat) @zero()\n`), 'List Nat');
   assert.equal(
-    typed(`${LIST}@one : Nat\n  = (\\X : * \\x : X x) (List Nat) @zero()\n`),
+    typed(`${LIST}@one : Nat\n  = (\\X : Type<0> \\x : X x) (List Nat) @zero()\n`),
     'Nat',
   );
 });
 
 // ---- types depending on terms (the last edge) ----------------------------------------
 
-const VEC = '@Vec : Nat -> *\n  = \\n : Nat Nat\n\n';
+const VEC = '@Vec : Nat -> Type<0>\n  = \\n : Nat Nat\n\n';
 
-test('(*, $) forms a kind indexed by a term', () => {
-  assert.equal(typed('@Vec : Nat -> *\n  = \\n : Nat Nat\n'), 'Nat -> *');
+test('(Type) forms a kind indexed by a term', () => {
+  assert.equal(typed('@Vec : Nat -> Type<0>\n  = \\n : Nat Nat\n'), 'Nat -> Type<0>');
   assert.equal(typed(`${VEC}= Vec @zero()\n`), 'fault: this is a type, where a term belongs');
 });
 
@@ -438,4 +452,47 @@ test('(conv) identifies indices that reduce to the same term', () => {
     typed(`${VEC}@z : Vec @zero()\n  x : Vec ((\\k : Nat k) @zero()) = x\n`),
     'Vec @zero()',
   );
+});
+
+// ---- cumulativity ---------------------------------------------------------------------
+
+test('(cumul) lifts a type along Prop ≤ Type<0> ≤ Type<1> ≤ …', () => {
+  // Nat : Type<0> ≤ Type<1>, so an identity over Type<1> accepts Nat.
+  const ID1 = '@id1 : &X : Type<1> X -> X\n  = \\X : Type<1> \\x : X x\n\n';
+  assert.equal(typed(`${ID1}= @id1() Nat\n`), 'Nat -> Nat');
+  assert.deepEqual(rules(treeOf(`${ID1}= @id1() Nat\n`)).includes('cumul'), true);
+});
+
+test('Prop, Type and Sort cannot be redefined', () => {
+  assert.throws(() => parseScroll('@Prop : Type<0>\n'), (e: { code?: string }) => e.code === 'S041');
+  assert.throws(() => parseScroll('@Type : Type<1>\n'), (e: { code?: string }) => e.code === 'S041');
+  assert.throws(() => parseScroll('@Sort : Type<1>\n'), (e: { code?: string }) => e.code === 'S041');
+});
+
+test('Type<0> is accepted and means Type<0>', () => {
+  assert.equal(typed('@Nat : Type<0>\n\n= \\X : Type<0> \\x : X x\n'), '&X : Type<0> X -> X');
+});
+
+test('Sort<0> is definitionally Prop, and Sort<n+1> is Type<n>', () => {
+  assert.equal(typed('= \\X : Sort<0> \\x : X x\n'), '&X : Prop X -> X');
+  assert.equal(typed(`${PRE}= \\X : Sort<1> \\x : X x\n`), '&X : Type<0> X -> X');
+});
+
+test('universe-polymorphic id takes an explicit level at every call', () => {
+  assert.equal(typed(`${IDU}= @id<1>() Nat @zero()\n`), 'Nat');
+  assert.equal(typed(`${IDU}= @id<1>() Nat\n`), 'Nat -> Nat');
+  // No inference: omitting levels when the def has them is an error.
+  assert.throws(() => parseScroll(`${IDU}= @id() Nat\n`), (e: { code?: string }) => e.code === 'S031');
+  // Wrong level arity.
+  assert.throws(() => parseScroll(`${IDU}= @id<1, 2>() Nat\n`), (e: { code?: string }) => e.code === 'S031');
+});
+
+test('empty level brackets are rejected', () => {
+  assert.throws(() => parseScroll('@Nat : Type<>\n'), (e: { code?: string }) => e.code === 'S034');
+  assert.throws(() => parseScroll('@id<> : Nat\n'), (e: { code?: string }) => e.code === 'S032');
+});
+
+test('leading zeros on level numerals are ignored', () => {
+  assert.equal(typed('= \\X : Type<01> \\x : X x\n'), '&X : Type<1> X -> X');
+  assert.equal(typed('= \\X : Sort<00> \\x : X x\n'), '&X : Prop X -> X');
 });

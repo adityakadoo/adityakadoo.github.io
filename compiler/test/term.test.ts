@@ -15,13 +15,14 @@ import {
   lam,
   reduceOnce,
   sameTerm,
+  showLevels,
   showTerm,
   size,
   subst,
   v,
   weak,
   weakOnce,
-  STAR,
+  TYPE0,
   type Delta,
   type Term,
   type Type,
@@ -29,7 +30,7 @@ import {
 import { texOfName, texOfSymbol, texOfTerm } from '../scroll/tex';
 
 /** A `&` over a type, which is what the old two-layer grammar called a forall. */
-const all = (param: string, body: Type): Type => pi(param, STAR, body);
+const all = (param: string, body: Type): Type => pi(param, TYPE0, body);
 /** A declared type name, which is a variable like any other now. */
 const base = v;
 import { tokenize } from '../scroll/tokens';
@@ -54,7 +55,7 @@ function show(t: Term, prec = 0): string {
       return prec > 1 ? `(${s})` : s;
     }
     case 'const':
-      return `@${t.name}(${t.args.map((a) => show(a)).join(', ')})`;
+      return `@${t.name}${showLevels(t.levels)}(${t.args.map((a) => show(a)).join(', ')})`;
     case 'sort':
     case 'pi':
       // A type reads the way an error message writes one, brackets and all.
@@ -72,7 +73,7 @@ function fails(src: string, code: string) {
 
 /** The type of the only param of a one-param term line, which is how a type gets parsed. */
 function typeOf(src: string): Type {
-  const [b] = parseScroll(`@Nat : *\n\n@B : *\n\nx : ${src} = x\n`).blocks.slice(-1);
+  const [b] = parseScroll(`@Nat : Type<0>\n\n@B : Type<0>\n\nx : ${src} = x\n`).blocks.slice(-1);
   assert.equal(b.kind, 'term');
   return (b as Extract<Block, { kind: 'term' }>).params[0].type;
 }
@@ -95,21 +96,21 @@ test('types are equal when they are written the same, there being nothing to uni
 });
 
 test('a base type has to be declared, because no type anywhere is inferred', () => {
-  broken('@Nat : *\n\n@Bad : Blah -> Nat\n', E.UNKNOWN_TYPE);
-  broken('@Nat : *\n\n= \\x : Blah x\n', E.UNKNOWN_TYPE);
+  broken('@Nat : Type<0>\n\n@Bad : Blah -> Nat\n', E.UNKNOWN_TYPE);
+  broken('@Nat : Type<0>\n\n= \\x : Blah x\n', E.UNKNOWN_TYPE);
 });
 
-test('a star may be built into a kind, indexed by a type or by a term', () => {
-  assert.deepEqual(parseScroll('@Nat : *\n').blocks.length, 1);
+test('Type<0> may be built into a kind, indexed by a type or by a term', () => {
+  assert.deepEqual(parseScroll('@Nat : Type<0>\n').blocks.length, 1);
   // A kind is a type of types: over a type, over a kind, or over a term (the last edge).
   for (const kind of [
-    '@P : * -> *\n',
-    '@P : &X : * *\n',
-    '@P : (* -> *) -> *\n',
-    '@P : Nat -> *\n',
-    '@P : &n : Nat *\n',
+    '@P : Type<0> -> Type<0>\n',
+    '@P : &X : Type<0> Type<0>\n',
+    '@P : (Type<0> -> Type<0>) -> Type<0>\n',
+    '@P : Nat -> Type<0>\n',
+    '@P : &n : Nat Type<0>\n',
   ]) {
-    assert.ok(parseScroll(`@Nat : *\n\n${kind}`), kind);
+    assert.ok(parseScroll(`@Nat : Type<0>\n\n${kind}`), kind);
   }
 });
 
@@ -122,15 +123,15 @@ test('a "&" over a term is an arrow, the binder being one the body can never use
 });
 
 test('a "&" over a type is a Pi, and its body may use what it binds', () => {
-  assert.ok(sameTerm(typeOf('&X : * X -> X'), all('X', arrow(base('X'), base('X')))));
+  assert.ok(sameTerm(typeOf('&X : Type<0> X -> X'), all('X', arrow(base('X'), base('X')))));
   // Greedy both ways: the annotation stops at `*`, and the body runs to the end.
-  assert.equal(showTerm(typeOf('&X : * &Y : * X -> Y')), '&X : * &Y : * X -> Y');
-  assert.ok(sameTerm(typeOf('(&X : * X) -> Nat'), arrow(all('X', base('X')), N)));
+  assert.equal(showTerm(typeOf('&X : Type<0> &Y : Type<0> X -> Y')), '&X : Type<0> &Y : Type<0> X -> Y');
+  assert.ok(sameTerm(typeOf('(&X : Type<0> X) -> Nat'), arrow(all('X', base('X')), N)));
 });
 
 test('a Pi is equal up to the name it binds, and an arrow has no name to speak of', () => {
-  assert.ok(sameTerm(typeOf('&X : * X -> X'), typeOf('&Y : * Y -> Y')));
-  assert.ok(!sameTerm(typeOf('&X : * &Y : * X'), typeOf('&X : * &Y : * Y')));
+  assert.ok(sameTerm(typeOf('&X : Type<0> X -> X'), typeOf('&Y : Type<0> Y -> Y')));
+  assert.ok(!sameTerm(typeOf('&X : Type<0> &Y : Type<0> X'), typeOf('&X : Type<0> &Y : Type<0> Y')));
   // A free name stands for itself, so the same spelling bound and free is not the same.
   assert.ok(!sameTerm(all('Y', arrow(base('X'), N)), all('X', arrow(base('X'), N))));
 });
@@ -138,9 +139,9 @@ test('a Pi is equal up to the name it binds, and an arrow has no name to speak o
 test('a type variable is in scope for the body of its binder and no further', () => {
   // Read on a definition head, where a type is read strictly rather than falling back to
   // prose: the `X` outside the binder is a name nothing declares.
-  broken('@Nat : *\n\n@Bad : (&X : * X) -> X\n', E.UNKNOWN_TYPE);
+  broken('@Nat : Type<0>\n\n@Bad : (&X : Type<0> X) -> X\n', E.UNKNOWN_TYPE);
   // In scope within it, though, which is the whole point of binding one.
-  assert.ok(typeOf('&X : * X -> X'));
+  assert.ok(typeOf('&X : Type<0> X -> X'));
 });
 
 test('instantiating renames a binder that would catch the type going in', () => {
@@ -156,29 +157,32 @@ test('instantiating renames a binder that would catch the type going in', () => 
 
 /** A term read with a context, which is what tells a type apart from a term in it. */
 const inScope = (src: string): string => {
-  const b = lastTerm(`@Nat : *\n\n@B : *\n\n${src}\n`);
+  const b = lastTerm(`@Nat : Type<0>\n\n@B : Type<0>\n\n${src}\n`);
   return show(b.term);
 };
 
 test('juxtaposition is read as a type or as a term by what the name was declared to be', () => {
   assert.equal(inScope('f : Nat -> Nat, x : Nat = f x'), 'f x');
-  assert.equal(inScope('f : &X : * X = f Nat'), 'f Nat');
+  assert.equal(inScope('f : &X : Type<0> X = f Nat'), 'f Nat');
   // A bracket is read by what it opens, which is enough: every type starts with a name,
   // a bracket or a `&`.
-  assert.equal(inScope('f : &X : * X = f (Nat -> B)'), 'f (Nat -> B)');
-  assert.equal(inScope('f : &X : * X = f (&X : * X)'), 'f (&X : * X)');
+  assert.equal(inScope('f : &X : Type<0> X = f (Nat -> B)'), 'f (Nat -> B)');
+  assert.equal(inScope('f : &X : Type<0> X = f (&X : Type<0> X)'), 'f (&X : Type<0> X)');
   assert.equal(inScope('f : Nat -> Nat, x : Nat = f ((\\y : Nat y) x)'), 'f ((\\y:Nat.y) x)');
 });
 
 test('a binder over a type puts its name in scope as one, for its body and no further', () => {
-  assert.equal(inScope('= \\X : * \\x : X x'), '\\X:*.\\x:X.x');
+  assert.equal(inScope('= \\X : Type<0> \\x : X x'), '\\X:Type<0>.\\x:X.x');
   // `X` is a type inside the binder and nothing outside it, so the second use is a term.
-  assert.equal(inScope('f : Nat -> Nat, X : Nat = (\\X : * \\x : X x) Nat (f X)'), '(\\X:*.\\x:X.x) Nat (f X)');
+  assert.equal(
+    inScope('f : Nat -> Nat, X : Nat = (\\X : Type<0> \\x : X x) Nat (f X)'),
+    '(\\X:Type<0>.\\x:X.x) Nat (f X)',
+  );
 });
 
 test('a star is a word like any other now, and the checker is what turns one down', () => {
-  const b = lastTerm('@Nat : *\n\nf : &X : * X = f *\n');
-  assert.deepEqual(b.term, app(v('f'), STAR));
+  const b = lastTerm('@Nat : Type<0>\n\nf : &X : Type<0> X = f Type<0>\n');
+  assert.deepEqual(b.term, app(v('f'), TYPE0));
 });
 
 
@@ -316,7 +320,7 @@ test('a well-typed term cannot diverge, but it can still grow, which the browser
 
 const blocks = (src: string): Block[] => parseScroll(src).blocks;
 const kinds = (src: string) => blocks(src).map((b) => b.kind);
-const PRE = '@Nat : *\n\n@zero : Nat\n\n@succ : Nat -> Nat\n\n';
+const PRE = '@Nat : Type<0>\n\n@zero : Nat\n\n@succ : Nat -> Nat\n\n';
 
 const broken = (src: string, code: string) =>
   assert.throws(() => parseScroll(src), (e: { code?: string }) => e.code === code, src);
@@ -396,7 +400,7 @@ test('a name with a type and a term line below it is a descriptive definition', 
 });
 
 test('a name with a type and no term line is an axiom, which is nullary and never unfolds', () => {
-  const [b] = blocks('@Nat : *\n\n@zero : Nat\n').slice(-1);
+  const [b] = blocks('@Nat : Type<0>\n\n@zero : Nat\n').slice(-1);
   assert.equal(b.kind, 'defn');
   if (b.kind !== 'defn') return;
   assert.deepEqual(b.params, []);
@@ -409,11 +413,11 @@ test('an axiom gets its arrows from its own type, which is what applies it', () 
   assert.equal(show(b.term), '@succ() @zero()');
 });
 
-test('": *" declares a base type, and a type is not something a term defines', () => {
-  const [b] = blocks('@Nat : *\n  The natural numbers.\n').slice(-1);
-  assert.deepEqual(b.kind === 'defn' && b.declared, STAR);
+test('": Type<0>" declares a base type, and a type is not something a term defines', () => {
+  const [b] = blocks('@Nat : Type<0>\n  The natural numbers.\n').slice(-1);
+  assert.deepEqual(b.kind === 'defn' && b.declared, TYPE0);
   // A declared type is written as its name, so calling one with brackets is not how.
-  broken('@Nat : *\n\n= @Nat()\n', E.WRONG_SORT);
+  broken('@Nat : Type<0>\n\n= @Nat()\n', E.WRONG_SORT);
 });
 
 test('a definition with no type on it is ill-formed, so it never reaches the context', () => {
@@ -424,11 +428,11 @@ test('a definition with no type on it is ill-formed, so it never reaches the con
 });
 
 test('a definition head is the name and its type, and nothing else belongs on it', () => {
-  broken('@Nat : *\n\n@Bad : Nat and more\n', E.BAD_DEFINITION);
+  broken('@Nat : Type<0>\n\n@Bad : Nat and more\n', E.BAD_DEFINITION);
 });
 
 test('a definition and its body are one thing, so a blank line between them is not one', () => {
-  broken('@Nat : *\n\n@Id : Nat\n\n  x : Nat = x\n', E.BAD_DEFINITION);
+  broken('@Nat : Type<0>\n\n@Id : Nat\n\n  x : Nat = x\n', E.BAD_DEFINITION);
 });
 
 test('which of two terms defines the constant is unclear, so two is not allowed', () => {
@@ -563,7 +567,7 @@ test('a type is set in italics, bracketed only where the arrows would read diffe
   assert.equal(texOfTerm(N), '\\textit{Nat}');
   assert.equal(texOfTerm(arrow(N, arrow(N, N))), '\\textit{Nat} \\to \\textit{Nat} \\to \\textit{Nat}');
   assert.equal(texOfTerm(arrow(NN, N)), '(\\textit{Nat} \\to \\textit{Nat}) \\to \\textit{Nat}');
-  assert.equal(texOfTerm(STAR), '\\mathord{\\ast}');
+  assert.equal(texOfTerm(TYPE0), '\\textbf{Type}_{0}');
 });
 
 test('only the brackets that change the reading survive', () => {
@@ -601,7 +605,7 @@ test('(form) matches outer constructors and hands the pieces back as goals', () 
 });
 
 test('(conv) identifies a redex with what it reduces to, without needing a full normal form', () => {
-  const id = lam('X', STAR, v('X'));
+  const id = lam('X', TYPE0, v('X'));
   assert.ok(conv(app(id, N), N));
   assert.ok(conv(app(id, arrow(N, N)), arrow(N, N)));
   assert.ok(!conv(app(id, N), base('B')));

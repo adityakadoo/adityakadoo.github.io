@@ -226,12 +226,12 @@ export function renderHtml(doc: Document): Rendered {
     });
   }
 
-  function headViews(name: string, declared?: Type): string {
+  function headViews(name: string, declared?: Type, levels: string[] = []): string {
     return (
       `<div class="term-views definition-heads">\n` +
-      `<p class="term-view term-view-raw definition-head definition-head-plain"><code>${escapeHtml(showRawHead(name, declared))}</code></p>\n` +
-      `<p class="term-view term-view-code definition-head definition-head-plain"><code>${escapeHtml(showCodeHead(name, declared))}</code></p>\n` +
-      `<p class="term-view term-view-math definition-head">${renderHead(name, declared)}</p>\n` +
+      `<p class="term-view term-view-raw definition-head definition-head-plain"><code>${escapeHtml(showRawHead(name, declared, levels))}</code></p>\n` +
+      `<p class="term-view term-view-code definition-head definition-head-plain"><code>${escapeHtml(showCodeHead(name, declared, levels))}</code></p>\n` +
+      `<p class="term-view term-view-math definition-head">${renderHead(name, declared, levels)}</p>\n` +
       `</div>`
     );
   }
@@ -250,7 +250,7 @@ export function renderHtml(doc: Document): Rendered {
         // Head and body are one block, because the body is the definition, not a remark on it.
         return (
           `<div class="definition">\n` +
-          `${headViews(b.name, b.declared)}\n` +
+          `${headViews(b.name, b.declared, b.levels)}\n` +
           (b.children.length > 0
             ? `<blockquote class="definition-body">\n${blocks(b.children, depth)}\n</blockquote>\n`
             : '') +

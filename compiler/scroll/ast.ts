@@ -82,18 +82,21 @@ export interface TermBlock extends Span {
 }
 
 /**
- * `@Name : type`, with or without a body: a definition.
+ * `@Name<u…> : type`, with or without a body: a definition.
  *
  * With a body holding a term line it is **descriptive** — the line says what the constant
  * is, and its params are what a call has to supply. With no term line it is **axiomatic**:
  * the type is all that is said, the constant never unfolds, and being param-less it is
  * nullary. With no type at all it is ill-formed and never reaches Δ.
  *
- * `@Nat : *` is the third case, declaring a base type rather than a term.
+ * `@Nat : Type<0>` is the third case, declaring a base type rather than a term.
+ * Universe polymorphism is written with explicit level parameters on the head.
  */
 export interface DefnBlock extends Span {
   kind: 'defn';
   name: string;
+  /** Universe level parameter names from the head; empty when none. */
+  levels: string[];
   /** Absent when the head carried no type, which is what keeps it out of Δ. */
   declared?: Type;
   /** From the term line in the body; empty for an axiom. */

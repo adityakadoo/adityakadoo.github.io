@@ -40,7 +40,7 @@ import {
   type Param,
   type Type,
 } from './term';
-import { columnOf, tokenize, type Token } from './tokens';
+import { columnOf, isSortName, tokenize, type Token } from './tokens';
 
 /**
  * The constants in scope while parsing, which is a plain map because scope here is simple:
@@ -129,9 +129,12 @@ class Parser {
       const below = this.lines[this.i];
       const indented = below && !below.blank && below.spaces > depth;
 
-      // `@Name :` is a definition, and so is `@Name` owning a body. A bare `@Name` with
-      // neither is only a sentence naming a constant.
-      if (words[0]?.kind === 'const' && (words[1]?.kind === 'colon' || indented)) {
+      // `@Name :` / `@Name<u> :` is a definition, and so is `@Name` owning a body. A bare
+      // `@Name` with neither is only a sentence naming a constant.
+      if (
+        words[0]?.kind === 'const' &&
+        (words[1]?.kind === 'colon' || words[1]?.kind === 'lt' || indented)
+      ) {
         flush();
         out.push(this.defn(depth, line, words, indented ? below : undefined, scope));
         continue;
@@ -175,14 +178,26 @@ class Parser {
    * right-hand side.
    *
    * What reaches Δ depends on what was written. A declared type and a term line make a
-   * descriptive definition; a declared type and no term line make an axiom; `: *` declares a
-   * base type; and no declared type at all makes an ill-formed definition that still reads
+   * descriptive definition; a declared type and no term line make an axiom; `: Type` declares
+   * a base type; and no declared type at all makes an ill-formed definition that still reads
    * as prose but is never in scope, so calling it is the same error as calling a name nobody
    * wrote. A definition whose term does not have the type it declared stays in scope but is
    * marked faulty, since a call to it has gone wrong in a way worth saying out loud.
    */
   private defn(depth: number, head: Line, words: Token[], below: Line | undefined, scope: Scope): Block {
     const name = words[0].value;
+    // Prop, Type and Sort are reserved sort keywords; nothing may reuse those spellings.
+    if (isSortName(name)) {
+      throw new ScrollError(
+        E.RESERVED_NAME,
+        `"@${name}" is a predefined sort, so it cannot be defined`,
+        head.no,
+        columnOf(words[0]),
+        words[0].end + 1,
+        'Choose another name, or use the sort as Prop / Type<ℓ> / Sort<ℓ> in a type',
+      );
+    }
+    const { levels, next: afterLevels } = this.defnLevels(words, 1);
     const children = below ? this.body(depth, below, scope) : [];
 
     const terms = children.filter((b): b is Extract<Block, { kind: 'term' }> => b.kind === 'term');
@@ -201,14 +216,15 @@ class Parser {
     // opened. A descriptive definition already takes its params from its term line and
     // declares the type of its body rather than of itself, so the head was already about
     // what is written below it; this is the same dependency, carried one step further.
+    const colon = words[afterLevels];
     const declared =
-      words[1]?.kind === 'colon' ? this.declaredType(words, scope, line) : undefined;
+      colon?.kind === 'colon' ? this.declaredType(words, afterLevels, scope, line) : undefined;
 
     if (declared) {
       // The definition declares the type of its body, so the line's term is checked against
       // it rather than against a signature built from the params. One level is like another:
-      // `@Nat : *` with no term line is an axiom, and `@List : * -> *` with one is a type
-      // operator, checked the way a term definition is.
+      // `@Nat : Type<0>` with no term line is a type, and `@List : Type<0> -> Type<0>` with
+      // one is an operator, checked the way a term definition is.
       if (line) line.expect = declared;
       // Checked here, before the name is in scope, because what it decides is whether
       // anything after this may call the name at all. The block renders its own reason; this
@@ -217,6 +233,7 @@ class Parser {
       scope.set(name, {
         type: declared,
         params: line?.params ?? [],
+        levels,
         body: line?.term,
         faulty: faulty ? true : undefined,
       });
@@ -225,6 +242,7 @@ class Parser {
     return {
       kind: 'defn',
       name,
+      levels,
       declared,
       params: line?.params ?? [],
       children,
@@ -234,9 +252,74 @@ class Parser {
     };
   }
 
+  /**
+   * Level parameters on a definition head: each must be an identifier.
+   * `<>` is rejected; omit the brackets when there are none.
+   */
+  private defnLevels(words: Token[], start: number): { levels: string[]; next: number } {
+    if (words[start]?.kind !== 'lt') return { levels: [], next: start };
+    const open = words[start];
+    let i = start + 1;
+    if (words[i]?.kind === 'gt') {
+      throw new ScrollError(
+        E.BAD_DEFINITION,
+        'Empty universe level brackets on a definition',
+        open.line,
+        columnOf(open),
+        open.end + 1,
+        'Write level parameter names, as in "@id<u> : …", or omit the brackets',
+      );
+    }
+    const levels: string[] = [];
+    for (;;) {
+      const tok = words[i];
+      if (tok?.kind !== 'iden') {
+        throw new ScrollError(
+          E.BAD_DEFINITION,
+          'A definition\'s universe levels must be parameter names',
+          (tok ?? open).line,
+          columnOf(tok ?? open),
+          (tok ?? open).end + 1,
+          'Write them as "@id<u, v> : …"',
+        );
+      }
+      if (levels.includes(tok.value)) {
+        throw new ScrollError(
+          E.DUPLICATE_PARAM,
+          `"${tok.value}" is given as a universe level twice`,
+          tok.line,
+          columnOf(tok),
+          tok.end + 1,
+        );
+      }
+      levels.push(tok.value);
+      i++;
+      if (words[i]?.kind === 'comma') {
+        i++;
+        continue;
+      }
+      if (words[i]?.kind !== 'gt') {
+        throw new ScrollError(
+          E.BAD_DEFINITION,
+          'An opening "<" with no closing ">" on the definition head',
+          open.line,
+          columnOf(open),
+          open.end + 1,
+        );
+      }
+      return { levels, next: i + 1 };
+    }
+  }
+
   /** The `: type` of a definition head, which has to be the whole rest of the line. */
-  private declaredType(words: Token[], scope: Scope, line?: Extract<Block, { kind: 'term' }>): Type {
-    const { type, next } = parseTypeAt(words, 2, words[1], scope, line?.types);
+  private declaredType(
+    words: Token[],
+    colonAt: number,
+    scope: Scope,
+    line?: Extract<Block, { kind: 'term' }>,
+  ): Type {
+    const colon = words[colonAt];
+    const { type, next } = parseTypeAt(words, colonAt + 1, colon, scope, line?.types);
     const rest = words[next];
     if (rest) {
       throw new ScrollError(
@@ -245,21 +328,21 @@ class Parser {
         rest.line,
         columnOf(rest),
         rest.end + 1,
-        'A definition head is the name and its type; everything else goes in the body below it',
+        'A definition head is the name, optional levels, and its type; everything else goes in the body below it',
       );
     }
     // A declared type has to be a type: what it has has to be a sort, so that a name given
     // it stands somewhere on the ladder.
     const sort = check(line?.params ?? [], type, reachable(type, scope), 'type');
     if (!sort.ok) {
-      const at = words[2];
+      const at = words[colonAt + 1] ?? colon;
       throw new ScrollError(
         E.BAD_TYPE,
         `the type of "@${words[0].value}" is not one: ${sort.fault.message}`,
         at.line,
         columnOf(at),
         (words[next - 1] ?? at).end + 1,
-        'A type is a declared name, an arrow, a "&" over a type or a term, or "*"',
+        'A type is a declared name, an arrow, a "&" over a type or a term, Prop, Type<ℓ>, or Sort<ℓ>',
       );
     }
     return type;
@@ -293,9 +376,10 @@ class Parser {
   /**
    * `iden : type` pairs up to the `=`, with the index of that `=`.
    *
-   * A param annotated `*` opens a **type** variable rather than typing a term one, which is
-   * how a term line says what it is polymorphic in. It is in scope for the params after it
-   * and for the term, so `X : *, x : X = x` reads left to right like everything else.
+   * A param annotated with a universe opens a **type** variable rather than typing a term
+   * one, which is how a term line says what it is polymorphic in. It is in scope for the
+   * params after it and for the term, so `X : Type<0>, x : X = x` reads left to right like
+   * everything else.
    */
   private params(words: Token[], scope: Scope): { params: Param[]; types: Map<string, Type>; at: number } {
     const params: Param[] = [];
@@ -390,7 +474,9 @@ class Parser {
     const above = this.lines[at];
     if (!above || above.spaces !== depth) return;
     const words = tokenize(above.text, above.no, above.spaces);
-    const shaped = words[0]?.kind === 'const' && (words.length === 1 || words[1].kind === 'colon');
+    const shaped =
+      words[0]?.kind === 'const' &&
+      (words.length === 1 || words[1].kind === 'colon' || words[1].kind === 'lt');
     if (!shaped) return;
     throw new ScrollError(
       E.BAD_DEFINITION,

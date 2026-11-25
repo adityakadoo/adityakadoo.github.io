@@ -11,17 +11,14 @@
  * A sigil is only a sigil when an identifier follows it immediately, so `# hash` and a lone
  * `@` are plain text and a sentence can end in a colon. `\` followed by anything that cannot
  * start an identifier escapes it, so `\@`, `\:`, `\#`, `\(` and `\\` are those characters
- * literally. That is unambiguous because `\` followed by a letter or digit is always a
- * lambda, and it reads the way LaTeX already does.
+ * literally.
  *
- * Six things are structural, because a term and its types need them: `(`, `)` and `,` for a
- * call's arguments, `=` for the term in a term line, and `:`, `->` and `*` for the types.
- * They are tokens everywhere, but only a term or a definition gives them a meaning; in prose
- * they are printed as themselves, so a sentence can still end in a colon and `**stars**` is
- * still asterisks. Everything else — braces, semicolons, a lone dash — is ordinary text,
- * because structure otherwise comes from indentation and blank lines.
+ * Identifiers are `[_A-Za-z][_A-Za-z0-9]*`. A run of digits is a **number**. The reserved
+ * sort keywords `Prop`, `Type`, and `Sort` are recognised as `sort` tokens rather than names.
+ * Universe levels use `<`, `>`, and `+` as structural marks (`Type<0>`, `u+1`, `max<a,b>`).
  *
- * `:` used to mark emphasis. It opens a type now, and there is no emphasis sigil.
+ * Structural marks: `(`, `)`, `,`, `=`, `:`, `->`, `<`, `>`, and `+`. A lone `*` is
+ * ordinary text — sorts are written `Prop` / `Type<ℓ>` / `Sort<ℓ>`, not `*`.
  *
  * Every token carries its line, its offsets into that line and the whitespace in front of
  * it, which is what lets the renderer reproduce a line exactly as it was written.
@@ -33,6 +30,8 @@ export type TokenKind =
   | 'lambda'
   | 'all'
   | 'iden'
+  | 'sort'
+  | 'number'
   | 'text'
   | 'open'
   | 'close'
@@ -40,7 +39,9 @@ export type TokenKind =
   | 'eq'
   | 'colon'
   | 'arrow'
-  | 'star';
+  | 'lt'
+  | 'gt'
+  | 'plus';
 
 export interface Token {
   kind: TokenKind;
@@ -57,8 +58,10 @@ export interface Token {
   pre: string;
 }
 
-/** `iden` as specified: ASCII letters, digits and underscore. */
-const IDENT = /[_A-Za-z0-9]/;
+/** First character of an identifier. */
+const IDEN_START = /[_A-Za-z]/;
+/** Continuation of an identifier. */
+const IDEN_CONT = /[_A-Za-z0-9]/;
 
 const SIGIL: Record<string, TokenKind> = {
   '@': 'const',
@@ -73,11 +76,17 @@ const STRUCTURAL: Record<string, TokenKind> = {
   ',': 'comma',
   '=': 'eq',
   ':': 'colon',
-  '*': 'star',
+  '<': 'lt',
+  '>': 'gt',
+  '+': 'plus',
 };
 
 /** The one structural thing longer than a character, so it is looked for first. */
 const arrowAt = (text: string, p: number) => text[p] === '-' && text[p + 1] === '>';
+
+/** `Prop`, `Type`, and `Sort` — the reserved sort keywords. */
+export const isSortName = (name: string): boolean =>
+  name === 'Prop' || name === 'Type' || name === 'Sort';
 
 /** 1-based column of a token, for diagnostics. */
 export const columnOf = (t: Token) => t.start + 1;
@@ -124,8 +133,9 @@ export function tokenize(text: string, line: number, from = 0): Token[] {
     if (sigil) {
       const start = p;
       let q = p + 1;
-      while (q < text.length && IDENT.test(text[q])) q++;
-      if (q > p + 1) {
+      if (q < text.length && IDEN_START.test(text[q])) {
+        q++;
+        while (q < text.length && IDEN_CONT.test(text[q])) q++;
         push(sigil, start, q, text.slice(start + 1, q));
         p = q;
         continue;
@@ -141,10 +151,19 @@ export function tokenize(text: string, line: number, from = 0): Token[] {
       continue;
     }
 
-    if (IDENT.test(text[p])) {
+    if (/[0-9]/.test(text[p])) {
       const start = p;
-      while (p < text.length && IDENT.test(text[p])) p++;
-      push('iden', start, p);
+      while (p < text.length && /[0-9]/.test(text[p])) p++;
+      push('number', start, p);
+      continue;
+    }
+
+    if (IDEN_START.test(text[p])) {
+      const start = p;
+      p++;
+      while (p < text.length && IDEN_CONT.test(text[p])) p++;
+      const value = text.slice(start, p);
+      push(isSortName(value) ? 'sort' : 'iden', start, p, value);
       continue;
     }
 
@@ -154,7 +173,8 @@ export function tokenize(text: string, line: number, from = 0): Token[] {
       !/\s/.test(text[p]) &&
       !SIGIL[text[p]] &&
       !STRUCTURAL[text[p]] &&
-      !IDENT.test(text[p]) &&
+      !IDEN_START.test(text[p]) &&
+      !/[0-9]/.test(text[p]) &&
       !arrowAt(text, p)
     ) {
       p++;

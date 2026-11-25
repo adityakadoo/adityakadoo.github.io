@@ -1,45 +1,20 @@
 /**
  * Type-checking, as a derivation rather than a verdict.
  *
- * The rules. Barendregt's for a pure type system, plus the one this language adds for a
- * constant:
+ * Lean-style ECC with explicit universe levels. Sorts are Sort-levels (Prop = 0,
+ * Type<ℓ> = ℓ+1):
  *
- *   (sort)   Γ ⊢ * : $
+ *   (sort)   Γ ⊢ Sort ℓ : Sort (ℓ+1)
  *   (var)    Γ ⊢ x : σ                                if x:σ ∈ Γ
  *   (appl)   Γ ⊢ M : &x:σ.τ   Γ ⊢ N : σ    ⟹   Γ ⊢ M N : τ[x := N]
  *   (abst)   Γ, x:σ ⊢ M : τ               ⟹   Γ ⊢ λx:σ.M : &x:σ.τ
- *   (form)   Γ ⊢ σ : s₁   Γ, x:σ ⊢ τ : s₂ ⟹   Γ ⊢ &x:σ.τ : s₂
+ *   (form)   Γ ⊢ σ : Sort u   Γ, x:σ ⊢ τ : Sort v ⟹   Γ ⊢ &x:σ.τ : Sort (imax u v)
  *   (conv)   Γ ⊢ M : σ    σ ≃ τ           ⟹   Γ ⊢ M : τ
- *   (const)  Γ ⊢ a₁ : σ₁ … Γ ⊢ aₙ : σₙ    ⟹   Γ ⊢ @F(a₁…aₙ) : τ
- *                                             if F was declared `: τ` with params p₁:σ₁ … pₙ:σₙ
+ *   (cumul)  Γ ⊢ M : σ    σ ≤ τ           ⟹   Γ ⊢ M : τ
+ *   (const)  Γ ⊢ a₁ : σ₁ … Γ ⊢ aₙ : σₙ    ⟹   Γ ⊢ @F<ℓ…>(a₁…aₙ) : τ[levels:=ℓ…][params:=a…]
  *
- * Conversion is the triple (weak), (form), (conv) in `term.ts`: both sides are reduced to
- * weak-head normal form, their outer constructors are matched, and the pieces convert.
- * Weakening is silent — Γ is a list the rules append to, so a judgement under a longer
- * context needs no step of its own.
- *
- * One set of rules for every level, which is what a pure type system is. What a system of
- * the λ-cube *is* is then the pairs of sorts (form) will take, and this one takes all four —
- * the Calculus of Constructions:
- *
- *   (*,*)   a term from a term    `Nat -> Nat`, and `&n : Nat (Vec n)` when the binder is live
- *   ($,*)   a term from a type    `ΠX.X -> X`
- *   ($,$)   a type from a type    `* -> *`
- *   (*,$)   a type from a term    `Nat -> *`, and `&n : Nat *`
- *
- * The point of returning a tree rather than a type is that the derivation is the thing a
- * reader is shown, so Γ growing as the checker goes under a binder is visible rather than
- * implied. `trace` below writes the tree out as the column of lines that fits down a page.
- *
- * There are two ways to fail, and they are not shown the same way. A term the rules get stuck
- * on has no tree at all — the premises derived before the failure are dropped, because a node
- * whose subterm has no type is not a derivation of anything — so the reader gets the goal and
- * the reason. A term that derives a type the definition did not declare keeps its tree, since
- * there is nothing wrong with it except the last comparison.
- *
- * The context is a list and not a map because (abst) appends to it and the order is what a
- * reader follows. A later entry shadows an earlier one of the same name, which is why it is
- * searched from the right.
+ * Conversion is (weak)/(form)/(conv). Cumulativity is separate: sorts rise along the
+ * hierarchy, and Pi-types compare with equal domains and cumulative codomains.
  *
  * Plain data and plain functions, like `term.ts`: this runs in the browser.
  */
@@ -47,29 +22,30 @@
 import {
   at,
   conv,
+  formSort,
   isKind,
   isSort,
+  leq,
   levelOf,
+  normalizeLevel,
   normaliseAt,
   pi,
   sameTerm,
   showTerm,
+  sortAt,
   subst,
+  substLevels,
   substMany,
   weak,
-  BOX,
   type Delta,
+  type Level,
   type Param,
   type Path,
-  type Sort,
   type Term,
   type Type,
 } from './term';
 
-export type Rule = 'sort' | 'var' | 'appl' | 'abst' | 'form' | 'const' | 'conv';
-
-/** The pairs of sorts a `&` may be built over: every edge of the cube, which is CoC. */
-const BINDS: ReadonlySet<string> = new Set(['*,*', '$,*', '$,$', '*,$']);
+export type Rule = 'sort' | 'var' | 'appl' | 'abst' | 'form' | 'const' | 'conv' | 'cumul';
 
 /** One node: the judgement it concludes, the rule that concluded it, and what it rests on. */
 export interface Deriv {
@@ -121,8 +97,9 @@ export type Derived =
  *
  * Reading across says "from this term, apply that". The left is the term *before* the step;
  * the next line's left is what applying it produced. `focus` is the subterm the step
- * concerns, so the renderer can mark it on the left. A closed term has no opening context
- * line; a term that reduced at the root ends on a `done` line that carries the normal form.
+ * concerns, so the renderer can mark it on the left. Every term opens with its written form
+ * (no focus); free variables fill the right when present, otherwise the right is empty. A
+ * term that reduced at the root ends on a `done` line that carries the normal form.
  */
 export interface Line {
   term?: Term;
@@ -262,9 +239,10 @@ export function trace(d: Deriv, delta: Delta): Trace {
       types,
     });
 
-  // Free-variable typings open the column when there are any; a closed term has nothing to
-  // state, so it starts on the first binder or the first settled subterm instead.
+  // Always open on the written term, with no focus. Free-variable typings fill the right
+  // when there are any; a closed term still gets the opening line, with an empty right.
   if (d.ctx.length > 0) line(current, { k: 'ctx', ctx: d.ctx });
+  else line(current);
 
   const visit = (node: Deriv, path: Path, root: boolean) => {
     if (node.term.t === 'lam') {
@@ -354,49 +332,49 @@ export function check(ctx: Param[], term: Term, delta: Delta, expect?: Want): Ch
     // here rather than being read off its shape.
     const level = levelOf(deriv.type);
     if (expect === 'type' ? !isSort(deriv.type) : level > 0) {
-      const is = level === 2 ? 'a kind' : level === 1 ? 'a type' : 'a term';
+      const is = level > 0 ? 'a type' : 'a term';
       const belongs = expect === 'type' ? 'a type belongs' : 'a term belongs';
       return { ok: false, deriv, fault: { message: `this is ${is}, where ${belongs}`, ctx, term } };
     }
     return { ok: true, deriv };
   }
-  if (!conv(deriv.type, expect, delta)) {
-    return {
-      ok: false,
-      deriv,
-      fault: {
-        message: `declared ${showTerm(expect)}, but the term it is defined by has type ${showTerm(deriv.type)}`,
-        ctx,
-        term,
-      },
-    };
+  if (sameTerm(deriv.type, expect)) return { ok: true, deriv };
+  if (conv(deriv.type, expect, delta)) {
+    return { ok: true, deriv: { rule: 'conv', ctx, term, type: expect, premises: [deriv] } };
   }
-  // The body and the declaration may only agree up to conversion, so the last step says so.
-  if (!sameTerm(deriv.type, expect)) {
-    deriv = { rule: 'conv', ctx, term, type: expect, premises: [deriv] };
+  if (leq(deriv.type, expect, delta)) {
+    return { ok: true, deriv: { rule: 'cumul', ctx, term, type: expect, premises: [deriv] } };
   }
-  return { ok: true, deriv };
+  return {
+    ok: false,
+    deriv,
+    fault: {
+      message: `declared ${showTerm(expect)}, but the term it is defined by has type ${showTerm(deriv.type)}`,
+      ctx,
+      term,
+    },
+  };
 }
 
 /**
- * Re-type a term at `want`, when what was derived converts to it.
+ * Re-type a term at `want`, by conversion or cumulativity.
  *
- * No step at all when the two are already the same writing: (conv) is only worth a line
- * when something actually moved. The term is unchanged; only the type beside it is.
+ * (conv) when the types are definitionally equal but written apart; (cumul) when the
+ * derived type is strictly below the wanted one on the universe hierarchy.
  */
-function byConv(ctx: Param[], term: Term, got: Deriv, want: Type, delta: Delta, why: string): Deriv {
+function ensure(ctx: Param[], term: Term, got: Deriv, want: Type, delta: Delta, why: string): Deriv {
   if (sameTerm(got.type, want)) return got;
-  if (!conv(got.type, want, delta)) stuck(ctx, term, why);
-  return { rule: 'conv', ctx, term, type: want, premises: [got] };
+  if (conv(got.type, want, delta)) return { rule: 'conv', ctx, term, type: want, premises: [got] };
+  if (leq(got.type, want, delta)) return { rule: 'cumul', ctx, term, type: want, premises: [got] };
+  return stuck(ctx, term, why);
 }
 
 function infer(ctx: Param[], term: Term, delta: Delta): Deriv {
   switch (term.t) {
-    // `*` has a type and `$` has none: the ladder has to stop somewhere, and because it
-    // stops here nothing can be bound over `$`, which is what keeps this λω.
     case 'sort': {
-      if (term.s === '$') stuck(ctx, term, 'this is the sort of a kind, and nothing is above it');
-      return { rule: 'sort', ctx, term, type: BOX, premises: [] };
+      // (sort) Sort ℓ : Sort (ℓ+1)
+      const type: Type = sortAt(normalizeLevel({ l: 'add', base: term.level, n: 1 }));
+      return { rule: 'sort', ctx, term, type, premises: [] };
     }
 
     case 'var': {
@@ -405,7 +383,7 @@ function infer(ctx: Param[], term: Term, delta: Delta): Deriv {
       // A bare name is a definition of no params as readily as a variable: that is how a
       // declared type is written, and how a type operator is used.
       const def = delta[term.name];
-      if (def && def.params.length === 0) {
+      if (def && def.params.length === 0 && def.levels.length === 0) {
         if (def.faulty) {
           stuck(ctx, term, `"${term.name}" does not have the type it declares, so it has none here`);
         }
@@ -420,10 +398,8 @@ function infer(ctx: Param[], term: Term, delta: Delta): Deriv {
       const inner = [...ctx, { name: term.param, type: term.from }];
       const to = infer(inner, term.to, delta);
       sortIn(inner, term.to, to.type);
-      // The sorts are what the premises derived, not a guess from the shape: a kind can be
-      // an application now (`Vec n : *`, `F zero : * -> *`), and only checking sees that.
-      const s = binds(ctx, term, asSort(from.type), asSort(to.type));
-      return { rule: 'form', ctx, term, type: { t: 'sort', s }, premises: [from, to] };
+      const s = formOf(ctx, term, asSort(from.type), asSort(to.type));
+      return { rule: 'form', ctx, term, type: sortAt(s), premises: [from, to] };
     }
 
     case 'lam': {
@@ -432,11 +408,9 @@ function infer(ctx: Param[], term: Term, delta: Delta): Deriv {
       sortIn(ctx, term.type, annot.type);
       const inner = [...ctx, { name: term.param, type: term.type }];
       const body = infer(inner, term.body, delta);
-      // (abst) builds a `&`, so the same pairs (form) takes have to allow it — and the sort
-      // of the body's type is checked, not guessed, for the same reason as above.
       const ofBody = infer(inner, body.type, delta);
       sortIn(inner, body.type, ofBody.type);
-      binds(ctx, term, asSort(annot.type), asSort(ofBody.type));
+      formOf(ctx, term, asSort(annot.type), asSort(ofBody.type));
       return {
         rule: 'abst',
         ctx,
@@ -458,7 +432,7 @@ function infer(ctx: Param[], term: Term, delta: Delta): Deriv {
           `this has type ${showTerm(fn.type)}, which is not a function, so it cannot be applied`,
         );
       }
-      const fnAt = byConv(
+      const fnAt = ensure(
         ctx,
         term.fn,
         fn,
@@ -474,7 +448,7 @@ function infer(ctx: Param[], term: Term, delta: Delta): Deriv {
         : isKind(arg.type)
           ? `this is a type, where a term of type ${showTerm(over.from)} was wanted`
           : `this has type ${showTerm(arg.type)}, where an argument of type ${showTerm(over.from)} was wanted`;
-      const argAt = byConv(ctx, term.arg, arg, over.from, delta, why);
+      const argAt = ensure(ctx, term.arg, arg, over.from, delta, why);
       // Substituting is what dependency is: the argument reaches every annotation the
       // codomain wrote in terms of the binder. A dead binder is still substituted, which
       // changes nothing and keeps one rule for arrows and for `&n : Nat (Vec n)` alike.
@@ -496,18 +470,26 @@ function infer(ctx: Param[], term: Term, delta: Delta): Deriv {
       if (def.faulty) {
         stuck(ctx, term, `"@${term.name}" does not have the type it declares, so it has none here`);
       }
+      if (def.levels.length !== term.levels.length) {
+        stuck(
+          ctx,
+          term,
+          `"@${term.name}" takes ${def.levels.length} universe level${def.levels.length === 1 ? '' : 's'}, and was given ${term.levels.length}`,
+        );
+      }
+      const levelMap = new Map(def.levels.map((n, i) => [n, term.levels[i]]));
       const premises: Deriv[] = [];
       // A param may be written in terms of the ones before it, and so may the declared type,
       // so what is put in is carried along and each argument is checked against the param as
-      // the ones before it left it.
+      // the ones before it left it. Level parameters are substituted first.
       const put = new Map<string, Term>();
       for (let i = 0; i < term.args.length; i++) {
         const arg = term.args[i];
         const got = infer(ctx, arg, delta);
         const param = def.params[i];
-        const want = substMany(param.type, put);
+        const want = substMany(substLevels(param.type, levelMap), put);
         premises.push(
-          byConv(
+          ensure(
             ctx,
             arg,
             got,
@@ -518,33 +500,35 @@ function infer(ctx: Param[], term: Term, delta: Delta): Deriv {
         );
         put.set(param.name, arg);
       }
-      return { rule: 'const', ctx, term, type: substMany(def.type, put), premises };
+      return {
+        rule: 'const',
+        ctx,
+        term,
+        type: substMany(substLevels(def.type, levelMap), put),
+        premises,
+      };
     }
   }
 }
 
-/** That something written as a type is one: what it has has to be a sort. */
+/** That something written as a type is one: what it has has to be a sort (a universe). */
 function sortIn(ctx: Param[], term: Term, type: Type): void {
   if (type.t !== 'sort') {
     stuck(ctx, term, `this has type ${showTerm(type)}, so it is a term, where a type belongs`);
   }
 }
 
-/** The sort a checked premise came out at, or nothing if it was not a sort at all. */
-const asSort = (type: Type): Sort | undefined => (type.t === 'sort' ? type.s : undefined);
+/** The Sort-level a checked premise came out at, or nothing if it was not a sort at all. */
+const asSort = (type: Type): Level | undefined => (type.t === 'sort' ? type.level : undefined);
 
 /**
- * That a `&` over these two sorts is one this system builds.
+ * The universe a `&` inhabits, from the Sort-levels of its domain and codomain.
  *
- * A sort of nothing is `$` standing where a type belongs, which is the top of the ladder
- * being asked for something above it. Every other pair is on the cube.
+ * `imax` — impredicative into Prop; predicative `max` when the codomain is positive.
  */
-function binds(ctx: Param[], term: Term, s1: Sort | undefined, s2: Sort | undefined): Sort {
+function formOf(ctx: Param[], term: Term, s1: Level | undefined, s2: Level | undefined): Level {
   if (!s1 || !s2) {
-    return stuck(ctx, term, 'this is the sort of a kind, and nothing is above it');
+    return stuck(ctx, term, `this has type ${showTerm(term)}, where a universe was wanted`);
   }
-  if (!BINDS.has(`${s1},${s2}`)) {
-    return stuck(ctx, term, `no rule builds a type over ${s1} and ${s2}`);
-  }
-  return s2;
+  return formSort(s1, s2);
 }

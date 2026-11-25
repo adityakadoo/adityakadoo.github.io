@@ -9,7 +9,8 @@
 import type { Derived } from './check';
 import {
   isArrow,
-  isStar,
+  showLevels,
+  showSort,
   showTerm,
   type Param,
   type Path,
@@ -30,6 +31,7 @@ const RULE: Record<string, string> = {
   form: 'form',
   const: 'const',
   conv: 'conv',
+  cumul: 'cumul',
 };
 
 const ruleOf = (rule: string) => `(${RULE[rule] ?? rule})`;
@@ -60,12 +62,12 @@ export function showRaw(t: Term, prec = 0, d?: Display, path: Path = []): string
   const wrap = (s: string, at: number) => (prec > at ? `(${s})` : s);
   switch (t.t) {
     case 'sort':
-      return t.s;
+      return showSort(t.level);
     case 'var':
       return t.name;
     case 'const': {
-      if (t.args.length === 0 && d?.known.has(t.name)) return t.name;
-      return `@${t.name}(${t.args.map((a, i) => showRaw(a, 0, d, down(i))).join(', ')})`;
+      if (t.args.length === 0 && t.levels.length === 0 && d?.known.has(t.name)) return t.name;
+      return `@${t.name}${showLevels(t.levels)}(${t.args.map((a, i) => showRaw(a, 0, d, down(i))).join(', ')})`;
     }
     case 'app':
       return wrap(`${showRaw(t.fn, 2, d, down(0))} ${showRaw(t.arg, 3, d, down(1))}`, 2);
@@ -77,7 +79,7 @@ export function showRaw(t: Term, prec = 0, d?: Display, path: Path = []): string
       if (isArrow(t)) {
         return wrap(`${showRaw(t.from, 2, d, down(0))} -> ${showRaw(t.to, 1, d, down(1))}`, 1);
       }
-      const ann = isStar(t.from) ? '' : ` : ${showRaw(t.from, 1, d, down(0))}`;
+      const ann = ` : ${showRaw(t.from, 1, d, down(0))}`;
       return wrap(`&${t.param}${ann} ${showRaw(t.to, 0, d, down(1))}`, 0);
     }
   }
@@ -94,17 +96,17 @@ export function htmlRaw(t: Term, prec = 0, d?: Display, path: Path = []): string
   let out: string;
   switch (t.t) {
     case 'sort':
-      out = esc(t.s);
+      out = esc(showSort(t.level));
       break;
     case 'var':
       out = esc(t.name);
       break;
     case 'const': {
-      if (t.args.length === 0 && d?.known.has(t.name)) {
+      if (t.args.length === 0 && t.levels.length === 0 && d?.known.has(t.name)) {
         out = esc(t.name);
         break;
       }
-      out = `@${esc(t.name)}(${t.args.map((a, i) => htmlRaw(a, 0, d, down(i))).join(', ')})`;
+      out = `@${esc(t.name)}${esc(showLevels(t.levels))}(${t.args.map((a, i) => htmlRaw(a, 0, d, down(i))).join(', ')})`;
       break;
     }
     case 'app':
@@ -120,7 +122,7 @@ export function htmlRaw(t: Term, prec = 0, d?: Display, path: Path = []): string
       if (isArrow(t)) {
         out = wrap(`${htmlRaw(t.from, 2, d, down(0))} -&gt; ${htmlRaw(t.to, 1, d, down(1))}`, 1);
       } else {
-        const ann = isStar(t.from) ? '' : ` : ${htmlRaw(t.from, 1, d, down(0))}`;
+        const ann = ` : ${htmlRaw(t.from, 1, d, down(0))}`;
         const head = markAnnHtml(`${esc(t.param)}${ann}`, path, d);
         out = wrap(`&amp;${head} ${htmlRaw(t.to, 0, d, down(1))}`, 0);
       }
@@ -151,8 +153,9 @@ export function showRawJudgement(ctx: Param[], term: Term, type?: Type): string 
   return `${gamma}${showRaw(term)}${type ? ` : ${showRaw(type)}` : ''}`;
 }
 
-export function showRawHead(name: string, declared?: Type): string {
-  return `@${name}${declared ? ` : ${showRaw(declared)}` : ''}`;
+export function showRawHead(name: string, declared?: Type, levels: string[] = []): string {
+  const lv = levels.length === 0 ? '' : `<${levels.join(', ')}>`;
+  return `@${name}${lv}${declared ? ` : ${showRaw(declared)}` : ''}`;
 }
 
 /** The source form of a term line: params, then `=`, then the term. */
@@ -174,7 +177,7 @@ export { showTerm as showRawPlain };
  *   `A -> B`         →  `A -> B`                  when it is dead
  *   `f x y`          →  `f(x)(y)`
  *   `@zero()`        →  `zero()`
- *   `*`              →  `Type`
+ *   `Type<0>`        →  `Type<0>`
  *
  * Braces wrap a binder's body so a nest of them still reads as a nest of scopes. A settled
  * binder drops the annotation and keeps the name; a settled nullary constant drops `()`.
@@ -184,12 +187,12 @@ export function showCode(t: Term, prec = 0, d?: Display, path: Path = []): strin
   const wrap = (s: string, at: number) => (prec > at ? `(${s})` : s);
   switch (t.t) {
     case 'sort':
-      return t.s === '*' ? 'Type' : 'Kind';
+      return showSort(t.level);
     case 'var':
       return t.name;
     case 'const': {
-      if (t.args.length === 0 && d?.known.has(t.name)) return t.name;
-      return `${t.name}(${t.args.map((a, i) => showCode(a, 0, d, down(i))).join(', ')})`;
+      if (t.args.length === 0 && t.levels.length === 0 && d?.known.has(t.name)) return t.name;
+      return `${t.name}${showLevels(t.levels)}(${t.args.map((a, i) => showCode(a, 0, d, down(i))).join(', ')})`;
     }
     case 'app':
       // Juxtaposition becomes a call: `f x y` is `f(x)(y)`, left-associative as before.
@@ -205,7 +208,6 @@ export function showCode(t: Term, prec = 0, d?: Display, path: Path = []): strin
         return wrap(`${showCode(t.from, 2, d, down(0))} -> ${showCode(t.to, 1, d, down(1))}`, 1);
       }
       const body = `{ ${showCode(t.to, 0, d, down(1))} }`;
-      if (isStar(t.from)) return wrap(`(Type ${t.param}) -> ${body}`, 0);
       const ann = showCode(t.from, 1, d, down(0));
       return wrap(`(${ann} ${t.param}) -> ${body}`, 0);
     }
@@ -223,17 +225,17 @@ export function htmlCode(t: Term, prec = 0, d?: Display, path: Path = []): strin
   let out: string;
   switch (t.t) {
     case 'sort':
-      out = t.s === '*' ? 'Type' : 'Kind';
+      out = esc(showSort(t.level));
       break;
     case 'var':
       out = esc(t.name);
       break;
     case 'const': {
-      if (t.args.length === 0 && d?.known.has(t.name)) {
+      if (t.args.length === 0 && t.levels.length === 0 && d?.known.has(t.name)) {
         out = esc(t.name);
         break;
       }
-      out = `${esc(t.name)}(${t.args.map((a, i) => htmlCode(a, 0, d, down(i))).join(', ')})`;
+      out = `${esc(t.name)}${esc(showLevels(t.levels))}(${t.args.map((a, i) => htmlCode(a, 0, d, down(i))).join(', ')})`;
       break;
     }
     case 'app':
@@ -256,14 +258,9 @@ export function htmlCode(t: Term, prec = 0, d?: Display, path: Path = []): strin
         out = wrap(`${htmlCode(t.from, 2, d, down(0))} -&gt; ${htmlCode(t.to, 1, d, down(1))}`, 1);
       } else {
         const body = `{ ${htmlCode(t.to, 0, d, down(1))} }`;
-        if (isStar(t.from)) {
-          const head = markAnnHtml(`Type ${esc(t.param)}`, path, d);
-          out = wrap(`(${head}) -&gt; ${body}`, 0);
-        } else {
-          const ann = htmlCode(t.from, 1, d, down(0));
-          const head = markAnnHtml(`${ann} ${esc(t.param)}`, path, d);
-          out = wrap(`(${head}) -&gt; ${body}`, 0);
-        }
+        const ann = htmlCode(t.from, 1, d, down(0));
+        const head = markAnnHtml(`${ann} ${esc(t.param)}`, path, d);
+        out = wrap(`(${head}) -&gt; ${body}`, 0);
       }
       break;
     }
@@ -291,8 +288,9 @@ export function showCodeJudgement(ctx: Param[], term: Term, type?: Type): string
   return `${gamma}${showCode(term)}${type ? `: ${showCode(type)}` : ''}`;
 }
 
-export function showCodeHead(name: string, declared?: Type): string {
-  return declared ? `${showCode(declared)} ${name}` : name;
+export function showCodeHead(name: string, declared?: Type, levels: string[] = []): string {
+  const lv = levels.length === 0 ? '' : `<${levels.join(', ')}>`;
+  return declared ? `${showCode(declared)} ${name}${lv}` : `${name}${lv}`;
 }
 
 /** A term line as a small function declaration: params in, term out. */

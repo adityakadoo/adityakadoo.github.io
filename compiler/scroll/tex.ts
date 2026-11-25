@@ -23,7 +23,16 @@
  */
 import katex from 'katex';
 import type { Derived, Rule } from './check';
-import { isArrow, isKind, isStar, type Param, type Path, type Term, type Type } from './term';
+import {
+  isArrow,
+  isKind,
+  normalizeLevel,
+  type Level,
+  type Param,
+  type Path,
+  type Term,
+  type Type,
+} from './term';
 
 /** Weight and slope over the three name rules. A type is italic, a constant bold. */
 export type Face = 'plain' | 'bold' | 'italic';
@@ -80,6 +89,38 @@ export function texOfName(name: string, face: Face = 'plain', lookup = false): s
 /** A `\name` written in prose, which is the one place a name may name a symbol instead. */
 export const texOfSymbol = (name: string) => texOfName(name, 'plain', true);
 
+/** A level as TeX, for subscripts on Type/Sort and inside max/imax. */
+export function texOfLevel(level: Level): string {
+  const n = normalizeLevel(level);
+  switch (n.l) {
+    case 'num':
+      return String(n.n);
+    case 'param':
+      return texOfName(n.name, 'italic');
+    case 'add':
+      return `${texOfLevel(n.base)}+${n.n}`;
+    case 'max':
+      return `\\mathrm{max}\\langle ${texOfLevel(n.a)}, ${texOfLevel(n.b)}\\rangle`;
+    case 'imax':
+      return `\\mathrm{imax}\\langle ${texOfLevel(n.a)}, ${texOfLevel(n.b)}\\rangle`;
+  }
+}
+
+/** Prefer Prop / Type_ℓ / Sort_ℓ spellings for maths. */
+export function texOfSort(level: Level): string {
+  const n = normalizeLevel(level);
+  if (n.l === 'num' && n.n === 0) return '\\textbf{Prop}';
+  if (n.l === 'num' && n.n >= 1) return `\\textbf{Type}_{${n.n - 1}}`;
+  if (n.l === 'add' && n.n >= 1) {
+    const pred = n.n === 1 ? n.base : ({ l: 'add', base: n.base, n: n.n - 1 } satisfies Level);
+    return `\\textbf{Type}_{${texOfLevel(pred)}}`;
+  }
+  return `\\textbf{Sort}_{${texOfLevel(n)}}`;
+}
+
+const texOfLevels = (levels: Level[]): string =>
+  levels.length === 0 ? '' : `\\langle ${levels.map(texOfLevel).join(',\\,')}\\rangle`;
+
 /**
  * How much of a term the derivation has settled, which is what decides how it is written.
  *
@@ -117,8 +158,8 @@ export interface Display {
  *
  * The two readings of `&` are written apart, because they are different things. One whose
  * binder the body never uses is the arrow it has always been a way of writing; one the body
- * uses is a `Π`, and its annotation is left off where it is `*`, since over a type there is
- * nothing else it could be.
+ * uses is a `Π`, and its domain is always written — `Prop`, `Type_ℓ` and `Sort_ℓ` are
+ * different types.
  *
  * @param prec 0 admits a binder, 1 an arrow, 2 an application, 3 an atom only
  * @param d what has been settled; without it every name is a type, which is what printing
@@ -148,9 +189,7 @@ export function texOfTerm(t: Term, prec = 0, d?: Display, path: Path = []): stri
   switch (t.t) {
     // Ordinary rather than binary, or KaTeX spaces it as though something were either side.
     case 'sort':
-      // `$` is not in the grammar, but a derivation that reaches a kind still has to print
-      // the sort it has, and the author's name for that sort is the one that stuck.
-      out = t.s === '*' ? '\\mathord{\\ast}' : '\\$';
+      out = texOfSort(t.level);
       break;
     case 'var':
       out = texOfName(t.name, face(t.name));
@@ -168,7 +207,7 @@ export function texOfTerm(t: Term, prec = 0, d?: Display, path: Path = []): stri
       if (isArrow(t)) {
         out = wrap(`${texOfTerm(t.from, 2, d, down(0))} \\to ${texOfTerm(t.to, 1, d, down(1))}`, 1);
       } else {
-        const ann = isStar(t.from) ? '' : `{:}${texOfTerm(t.from, 1, d, down(0))}`;
+        const ann = `{:}${texOfTerm(t.from, 1, d, down(0))}`;
         const head = markAnn(`${texOfName(t.param, 'italic')}${ann}`, path, d);
         out = wrap(`\\Pi ${head}.${texOfTerm(t.to, 0, d, down(1))}`, 0);
       }
@@ -176,12 +215,13 @@ export function texOfTerm(t: Term, prec = 0, d?: Display, path: Path = []): stri
     }
     case 'const': {
       const name = texOfName(t.name, d?.types.has(t.name) ? 'italic' : 'bold');
-      // A settled constant of no arguments is a name, and a name takes no brackets. One
-      // with arguments keeps them, which also keeps it an atom needing none around it.
+      const lv = texOfLevels(t.levels);
+      // A settled constant of no arguments and no levels is a name, and a name takes no
+      // brackets. One with arguments or levels keeps them.
       out =
-        t.args.length === 0 && d?.known.has(t.name)
+        t.args.length === 0 && t.levels.length === 0 && d?.known.has(t.name)
           ? name
-          : `${name}(${t.args.map((a, i) => texOfTerm(a, 0, d, down(i))).join(',\\,')})`;
+          : `${name}${lv}(${t.args.map((a, i) => texOfTerm(a, 0, d, down(i))).join(',\\,')})`;
       break;
     }
     case 'app':
@@ -210,9 +250,12 @@ const inline = (tex: string) =>
     strict: (code: string) => (code === 'htmlExtension' ? 'ignore' : 'warn'),
   });
 
-/** The head of a definition: the constant and the type declared for it. */
-export const renderHead = (name: string, declared?: Type) =>
-  inline(texOfName(name, 'bold') + (declared ? ` : ${texOfTerm(declared)}` : ''));
+/** The head of a definition: the constant, optional levels, and the type declared for it. */
+export const renderHead = (name: string, declared?: Type, levels: string[] = []) => {
+  const lv =
+    levels.length === 0 ? '' : `\\langle ${levels.map((n) => texOfName(n, 'italic')).join(',\\,')}\\rangle`;
+  return inline(texOfName(name, 'bold') + lv + (declared ? ` : ${texOfTerm(declared)}` : ''));
+};
 
 /** Inline maths for a `\name` in prose. */
 export const renderName = (name: string) => inline(texOfSymbol(name));
@@ -239,6 +282,7 @@ const RULE: Record<Rule, string> = {
   form: 'form',
   const: 'const',
   conv: 'conv',
+  cumul: 'cumul',
 };
 
 /** The rule, in front of what it concluded, the way a reason is given before a claim. */

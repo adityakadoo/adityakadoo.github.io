@@ -1,59 +1,47 @@
 /**
- * The Calculus of Constructions: one grammar, read at every level.
+ * An Extended Calculus of Constructions with Lean-style explicit universe levels.
  *
- *   term : iden | "*" | "(" term ")" | term term | term "->" term
- *        | lambda typing term | quant typing term | const tuple
+ *   level  : number | level "+" number | "max" levels | "imax" levels | iden
+ *   levels : "<" level ("," level)* ">"
+ *   sort   : "Prop" | "Type" levels | "Sort" levels   // Type/Sort: exactly 1 level
+ *   term   : iden | sort | "(" term ")" | term term | term "->" term
+ *          | lambda typing term | quant typing term | const
+ *   const  : "@" iden levels? tuple
  *
- * A type is a term. `Nat`, `Nat -> Nat`, `*`, `\X : * X -> X`, `Nat -> *` and
- * `&n : Nat (Vec n)` are all built by the rules above, and what tells a term from a type
- * from a sort is not the shape but the type the thing has. That is what a pure type system
- * is, and it is the reason the λ-cube can add every dependency without adding any syntax.
+ * Sorts are stored as a **Sort-level** `Level` (Lean-style): Prop = 0, Type<ℓ> = ℓ+1.
+ * Definitional: `Sort<0> ≡ Prop`, `Sort<n+1> ≡ Type<n>`. Universes are cumulative on
+ * concrete numerals; with level parameters comparison is conservative.
  *
- * Three levels, each the type of the one below:
+ * Pi-types live at `Sort(imax u v)` where u,v are the Sort-levels of domain and codomain —
+ * impredicative into Prop (`imax(_, 0) = 0`) and predicative elsewhere.
  *
- *   `zero`        a term, of type `Nat`
- *   `Nat`         a type, of the sort `*`
- *   `* -> *`      a kind, of the sort `$` — and so is `Nat -> *`
- *
- * `$` has no type and no place in the grammar: it is where the ladder stops, and because
- * nothing can be typed at it nothing can quantify over it either. It is printed in a
- * derivation and an error message, and nowhere an author can write it.
- *
- * `&x : A B` is the one binder, and it is a `pi`. What it means is settled by whether `x` is
- * used: a binder nothing uses is a function type and is written `A -> B`, and one the body
- * uses is dependent and is written `Πx:A.B` (with the annotation dropped only when it is
- * `*`). There is no second node for the arrow: `Nat -> B` and `&x : Nat B` are the same
- * term when `x` is dead, and α-equality makes them compare equal without being told to.
- *
- * Which pairs of sorts may be bound is the whole of what distinguishes the systems of the
- * cube, and `check.ts` holds all four — CoC.
- *
- * Reduction is beta and delta together, at every level. A constant whose definition is in Δ
- * is a redex like any other, so `@F(a, b)` steps to its right-hand side with the arguments
- * put in, and a bare name standing for a definition of no params steps to its body.
- * Substitution reaches into every annotation, which is what makes a dependent application
- * carry the argument into the codomain. CoC is strongly normalising, so both a term and a
- * type run out of steps.
- *
- * This module is the one place reduction is implemented, and it runs in two places: at build
- * time, to render the first line of a derivation, and in the browser, to produce the rest.
- * So it stays plain data and plain functions — a `Term` and a `Delta` are both JSON, which
- * is what lets the renderer hand them to the page and the page carry on from there.
+ * Reduction is beta and delta together, at every level. This module stays plain data and
+ * plain functions — a `Term` and a `Delta` are both JSON.
  */
 import { E, ScrollError } from './errors';
 import { columnOf, type Token } from './tokens';
 
-/** The two sorts. `*` is what a type has; `$` is what a kind has, and has none itself. */
-export type Sort = '*' | '$';
+/**
+ * A universe level expression.
+ *
+ * Internally, a sort is always a Sort-level: Prop is `0`, `Type<ℓ>` is `ℓ+1`.
+ */
+export type Level =
+  | { l: 'num'; n: number }
+  | { l: 'param'; name: string }
+  | { l: 'add'; base: Level; n: number }
+  | { l: 'max'; a: Level; b: Level }
+  | { l: 'imax'; a: Level; b: Level };
 
 export type Term =
   | { t: 'var'; name: string }
-  | { t: 'sort'; s: Sort }
+  /** A universe at the given Sort-level. */
+  | { t: 'sort'; level: Level }
   | { t: 'lam'; param: string; type: Term; body: Term }
   /** `&x : from to`, which is an arrow when `to` never uses `x`. */
   | { t: 'pi'; param: string; from: Term; to: Term }
   | { t: 'app'; fn: Term; arg: Term }
-  | { t: 'const'; name: string; args: Term[] };
+  | { t: 'const'; name: string; levels: Level[]; args: Term[] };
 
 /**
  * A term standing one level up. The same grammar; the name says which level is meant, which
@@ -61,17 +49,182 @@ export type Term =
  */
 export type Type = Term;
 
+/** @deprecated Prefer Sort-level `Level`; kept for call sites that still say "Sort". */
+export type Sort = Level;
+
 export const v = (name: string): Term => ({ t: 'var', name });
 export const lam = (param: string, type: Term, body: Term): Term => ({ t: 'lam', param, type, body });
 export const pi = (param: string, from: Term, to: Term): Term => ({ t: 'pi', param, from, to });
 export const app = (fn: Term, arg: Term): Term => ({ t: 'app', fn, arg });
-export const con = (name: string, args: Term[]): Term => ({ t: 'const', name, args });
+export const con = (name: string, args: Term[], levels: Level[] = []): Term => ({
+  t: 'const',
+  name,
+  levels,
+  args,
+});
 
-export const STAR: Term = { t: 'sort', s: '*' };
-export const BOX: Term = { t: 'sort', s: '$' };
+export const lvl = (n: number): Level => ({ l: 'num', n });
+export const sortAt = (level: Level): Term => ({ t: 'sort', level });
+/** Prop — Sort-level 0. */
+export const PROP: Term = sortAt(lvl(0));
+/** `Type<i>` — stored as Sort-level `i+1`. */
+export const typeUniv = (i: number): Term => sortAt(lvl(i + 1));
+/** The smallest Type universe — written `Type<0>`. */
+export const TYPE0: Term = typeUniv(0);
 
 export const isSort = (t: Term): boolean => t.t === 'sort';
-export const isStar = (t: Term): boolean => t.t === 'sort' && t.s === '*';
+
+/** Fold numerals in `+`/`max`; simplify `imax` when the second argument is a numeral. */
+export function normalizeLevel(level: Level): Level {
+  switch (level.l) {
+    case 'num':
+    case 'param':
+      return level;
+    case 'add': {
+      const base = normalizeLevel(level.base);
+      if (level.n === 0) return base;
+      if (base.l === 'num') return lvl(base.n + level.n);
+      if (base.l === 'add') return { l: 'add', base: base.base, n: base.n + level.n };
+      return { l: 'add', base, n: level.n };
+    }
+    case 'max': {
+      const a = normalizeLevel(level.a);
+      const b = normalizeLevel(level.b);
+      if (a.l === 'num' && b.l === 'num') return lvl(Math.max(a.n, b.n));
+      if (levelEq(a, b)) return a;
+      return { l: 'max', a, b };
+    }
+    case 'imax': {
+      const a = normalizeLevel(level.a);
+      const b = normalizeLevel(level.b);
+      if (b.l === 'num' && b.n === 0) return lvl(0);
+      if (b.l === 'num' && b.n > 0) return normalizeLevel({ l: 'max', a, b });
+      return { l: 'imax', a, b };
+    }
+  }
+}
+
+export function levelEq(a: Level, b: Level): boolean {
+  const x = normalizeLevel(a);
+  const y = normalizeLevel(b);
+  if (x.l !== y.l) return false;
+  switch (x.l) {
+    case 'num':
+      return y.l === 'num' && x.n === y.n;
+    case 'param':
+      return y.l === 'param' && x.name === y.name;
+    case 'add':
+      return y.l === 'add' && x.n === y.n && levelEq(x.base, y.base);
+    case 'max':
+    case 'imax':
+      return y.l === x.l && levelEq(x.a, y.a) && levelEq(x.b, y.b);
+  }
+}
+
+/**
+ * Cumulativity on levels: equal after normalize, or both closed numerals with `≤`.
+ * With parameters, be conservative — only succeed when equal.
+ */
+export function levelLeq(a: Level, b: Level): boolean {
+  const x = normalizeLevel(a);
+  const y = normalizeLevel(b);
+  if (levelEq(x, y)) return true;
+  if (x.l === 'num' && y.l === 'num') return x.n <= y.n;
+  return false;
+}
+
+export const isProp = (t: Term): boolean => t.t === 'sort' && levelEq(t.level, lvl(0));
+export const isTypeUniv = (t: Term, i?: number): boolean => {
+  if (t.t !== 'sort') return false;
+  const n = normalizeLevel(t.level);
+  if (n.l !== 'num' || n.n < 1) return false;
+  return i === undefined || n.n === i + 1;
+};
+
+/** Substitute level parameters in a level expression. */
+export function substLevel(level: Level, into: Map<string, Level>): Level {
+  switch (level.l) {
+    case 'num':
+      return level;
+    case 'param':
+      return into.get(level.name) ?? level;
+    case 'add':
+      return { l: 'add', base: substLevel(level.base, into), n: level.n };
+    case 'max':
+      return { l: 'max', a: substLevel(level.a, into), b: substLevel(level.b, into) };
+    case 'imax':
+      return { l: 'imax', a: substLevel(level.a, into), b: substLevel(level.b, into) };
+  }
+}
+
+/** Walk a term and substitute level parameters in every sort and every const's levels. */
+export function substLevels(t: Term, into: Map<string, Level>): Term {
+  if (into.size === 0) return t;
+  switch (t.t) {
+    case 'var':
+      return t;
+    case 'sort':
+      return { t: 'sort', level: substLevel(t.level, into) };
+    case 'app':
+      return app(substLevels(t.fn, into), substLevels(t.arg, into));
+    case 'const':
+      return con(
+        t.name,
+        t.args.map((a) => substLevels(a, into)),
+        t.levels.map((l) => substLevel(l, into)),
+      );
+    case 'lam':
+      return lam(t.param, substLevels(t.type, into), substLevels(t.body, into));
+    case 'pi':
+      return pi(t.param, substLevels(t.from, into), substLevels(t.to, into));
+  }
+}
+
+/** A level as plain text: `0`, `u`, `u+1`, `max<a,b>`, `imax<a,b>`. */
+export function showLevel(level: Level): string {
+  const n = normalizeLevel(level);
+  switch (n.l) {
+    case 'num':
+      return String(n.n);
+    case 'param':
+      return n.name;
+    case 'add':
+      return `${showLevel(n.base)}+${n.n}`;
+    case 'max':
+      return `max<${showLevel(n.a)}, ${showLevel(n.b)}>`;
+    case 'imax':
+      return `imax<${showLevel(n.a)}, ${showLevel(n.b)}>`;
+  }
+}
+
+/** Levels in angle brackets, or empty when there are none. */
+export const showLevels = (levels: Level[]): string =>
+  levels.length === 0 ? '' : `<${levels.map(showLevel).join(', ')}>`;
+
+/**
+ * Prefer `Prop` / `Type<ℓ>` spellings; fall back to `Sort<ℓ>`.
+ *
+ * Sort-level 0 is Prop; a successor Sort-level is Type of the predecessor.
+ */
+export function showSort(level: Level): string {
+  const n = normalizeLevel(level);
+  if (n.l === 'num' && n.n === 0) return 'Prop';
+  if (n.l === 'num' && n.n >= 1) return `Type<${n.n - 1}>`;
+  if (n.l === 'add' && n.n >= 1) {
+    const pred = n.n === 1 ? n.base : ({ l: 'add', base: n.base, n: n.n - 1 } satisfies Level);
+    return `Type<${showLevel(pred)}>`;
+  }
+  return `Sort<${showLevel(n)}>`;
+}
+
+/**
+ * The Sort-level a Pi inhabits: `imax` of the domain and codomain Sort-levels.
+ *
+ * Impredicative into Prop (`imax(_, 0) → 0`); predicative `max` when the codomain is positive.
+ */
+export function formSort(u: Level, v: Level): Level {
+  return normalizeLevel({ l: 'imax', a: u, b: v });
+}
 
 /**
  * The name a `&` binds when nothing is going to use it, which is what an arrow is.
@@ -88,35 +241,23 @@ export const arrow = (from: Term, to: Term): Term => pi(DEAD, from, to);
 export const isArrow = (t: Extract<Term, { t: 'pi' }>): boolean => !occursFree(t.param, t.to);
 
 /**
- * Whether a term is written as a **kind**: `*`, or a `&` / `->` whose body is one.
- * `* -> *` and `Nat -> *` are kinds; `Nat -> Nat` is not.
+ * Whether a term is written as a **universe or kind**: a sort, or a `&` / `->` whose body
+ * is one. `Type -> Type` and `Nat -> Type` are kinds; `Nat -> Nat` is not.
  *
  * Syntactic on purpose: the parser uses it to count how many arguments a name may take in
- * an annotation, before anything has been checked. A kind that is only a kind *after*
- * reduction — `F zero` for `F : Nat -> (* -> *)` — is not recognised here; the checker sees
- * those by deriving a sort, which is also what (form) now asks for.
+ * an annotation, before anything has been checked.
  */
 export function isKind(t: Term): boolean {
-  if (t.t === 'sort') return t.s === '*';
+  if (t.t === 'sort') return true;
   if (t.t === 'pi') return isKind(t.to);
   return false;
 }
 
 /**
- * The sort a well-formed type inhabits: `$` if it is a kind, `*` if it is a type, and
- * nothing at all for `$` itself, which is where the ladder stops.
+ * How far above a term something of this type stands: 0 a type of a term, 1 a universe or
+ * kind. A derivation shows what stands at its own level and leaves out what stands above.
  */
-export const sortOf = (t: Term): Sort | undefined =>
-  t.t === 'sort' && t.s === '$' ? undefined : isKind(t) ? '$' : '*';
-
-/**
- * How far above a term something of this type stands: 0 a term, 1 a type, 2 a sort.
- *
- * A derivation shows what stands at its own level and leaves out what stands above it, the
- * way a term's derivation says nothing about the types in it. This is how it tells.
- */
-export const levelOf = (type: Term): number =>
-  type.t === 'sort' && type.s === '$' ? 2 : isKind(type) ? 1 : 0;
+export const levelOf = (type: Term): number => (isKind(type) ? 1 : 0);
 
 /**
  * The names a line has standing for types, with the kind each was given.
@@ -141,13 +282,14 @@ export interface Param {
  * that term — unless it has no term line, in which case it is an **axiom**, a constant of a
  * declared type that nothing says the value of, so it never unfolds.
  *
- * There is one kind of definition at every level. `@Nat : *` is an axiom whose type is the
- * sort, which is what declaring a base type is; `@List : * -> *` with a term line is a type
- * operator, and reads exactly as a term definition does.
+ * There is one kind of definition at every level. `@Nat : Type<0>` is an axiom whose type is
+ * a universe, which is what declaring a base type is; `@List : Type<0> -> Type<0>` with a term
+ * line is a type operator, and reads exactly as a term definition does. Universe polymorphism
+ * is written with explicit level parameters: `@id<u> : &X : Sort<u> X -> X`.
  *
  * The declared type is the type of the body, not of the constant as a function. A call
- * supplies the params and has the declared type, which is why an axiom, having no params,
- * is nullary and gets its arrows from its own type instead.
+ * supplies the levels and the params and has the declared type, which is why an axiom,
+ * having no params, is nullary and gets its arrows from its own type instead.
  *
  * `faulty` marks a definition whose term does not have the type its head declared. It stays
  * in scope, because taking it out would report a call to it as a name nobody wrote, which is
@@ -157,6 +299,8 @@ export interface Param {
 export interface Definition {
   type: Type;
   params: Param[];
+  /** Universe level parameter names; empty when the definition is not universe-polymorphic. */
+  levels: string[];
   body?: Term;
   faulty?: true;
 }
@@ -298,6 +442,7 @@ export function substMany(t: Term, into: Map<string, Term>): Term {
       return con(
         t.name,
         t.args.map((a) => substMany(a, into)),
+        t.levels,
       );
     case 'lam':
     case 'pi': {
@@ -345,7 +490,9 @@ const boundAt = (b: Bound, name: string, depth = 0): number | undefined =>
  * depth it was bound at, which is what makes the name itself not matter.
  */
 export function sameTerm(a: Term, b: Term, l: Bound = undefined, r: Bound = undefined): boolean {
-  if (a.t === 'sort' || b.t === 'sort') return a.t === 'sort' && b.t === 'sort' && a.s === b.s;
+  if (a.t === 'sort' || b.t === 'sort') {
+    return a.t === 'sort' && b.t === 'sort' && levelEq(a.level, b.level);
+  }
   if (a.t === 'var' && b.t === 'var') {
     const i = boundAt(l, a.name);
     const j = boundAt(r, b.name);
@@ -357,6 +504,8 @@ export function sameTerm(a: Term, b: Term, l: Bound = undefined, r: Bound = unde
   if (a.t === 'const' && b.t === 'const') {
     return (
       a.name === b.name &&
+      a.levels.length === b.levels.length &&
+      a.levels.every((x, i) => levelEq(x, b.levels[i])) &&
       a.args.length === b.args.length &&
       a.args.every((x, i) => sameTerm(x, b.args[i], l, r))
     );
@@ -389,11 +538,11 @@ export function showTerm(t: Term, prec = 0): string {
   const wrap = (s: string, at: number) => (prec > at ? `(${s})` : s);
   switch (t.t) {
     case 'sort':
-      return t.s;
+      return showSort(t.level);
     case 'var':
       return t.name;
     case 'const':
-      return `@${t.name}(${t.args.map((a) => showTerm(a)).join(', ')})`;
+      return `@${t.name}${showLevels(t.levels)}(${t.args.map((a) => showTerm(a)).join(', ')})`;
     case 'app':
       return wrap(`${showTerm(t.fn, 2)} ${showTerm(t.arg, 3)}`, 2);
     case 'lam':
@@ -415,12 +564,17 @@ export function showTerm(t: Term, prec = 0): string {
  * Shared by the weak and the strong steps, because a constant is a redex on the same footing
  * in both: what changes is only whether anything *inside* a stuck one is touched.
  */
-const unfold = (name: string, args: Term[], delta: Delta): Term | undefined => {
+const unfold = (name: string, args: Term[], delta: Delta, levels: Level[] = []): Term | undefined => {
   const def = delta[name];
   // An ill-typed definition never unfolds, so nothing it would have put in the term can
   // reach anywhere. It is inert on exactly the footing an axiom is.
   if (!def || def.faulty || !def.body || def.params.length !== args.length) return undefined;
-  return substMany(def.body, new Map(def.params.map((p, i) => [p.name, args[i]])));
+  if (def.levels.length !== levels.length) return undefined;
+  const body =
+    def.levels.length === 0
+      ? def.body
+      : substLevels(def.body, new Map(def.levels.map((n, i) => [n, levels[i]])));
+  return substMany(body, new Map(def.params.map((p, i) => [p.name, args[i]])));
 };
 
 /**
@@ -439,14 +593,14 @@ export function weakOnce(t: Term, delta: Delta = {}, bound: string[] = []): Term
     case 'pi':
       return undefined;
     case 'var':
-      return bound.includes(t.name) ? undefined : unfold(t.name, [], delta);
+      return bound.includes(t.name) ? undefined : unfold(t.name, [], delta, []);
     case 'app': {
       if (t.fn.t === 'lam') return subst(t.fn.body, t.fn.param, t.arg);
       const fn = weakOnce(t.fn, delta, bound);
       return fn && app(fn, t.arg);
     }
     case 'const':
-      return unfold(t.name, t.args, delta);
+      return unfold(t.name, t.args, delta, t.levels);
   }
 }
 
@@ -485,7 +639,7 @@ export function reduceOnce(t: Term, delta: Delta = {}, bound: string[] = []): Te
       return undefined;
     // A name a binder opened stands for itself, whatever is defined further out.
     case 'var':
-      return bound.includes(t.name) ? undefined : unfold(t.name, [], delta);
+      return bound.includes(t.name) ? undefined : unfold(t.name, [], delta, []);
     case 'lam':
     case 'pi': {
       const annot = reduceOnce(t.t === 'lam' ? t.type : t.from, delta, bound);
@@ -502,11 +656,11 @@ export function reduceOnce(t: Term, delta: Delta = {}, bound: string[] = []): Te
       return arg && app(t.fn, arg);
     }
     case 'const': {
-      const done = unfold(t.name, t.args, delta);
+      const done = unfold(t.name, t.args, delta, t.levels);
       if (done) return done;
       for (let i = 0; i < t.args.length; i++) {
         const arg = reduceOnce(t.args[i], delta, bound);
-        if (arg) return con(t.name, t.args.map((a, j) => (j === i ? arg : a)));
+        if (arg) return con(t.name, t.args.map((a, j) => (j === i ? arg : a)), t.levels);
       }
       return undefined;
     }
@@ -535,7 +689,7 @@ const withChild = (t: Term, i: number, c: Term): Term =>
   t.t === 'lam' ? lam(t.param, t.type, c)
   : t.t === 'pi' ? (i === 0 ? pi(t.param, c, t.to) : pi(t.param, t.from, c))
   : t.t === 'app' ? (i === 0 ? app(c, t.arg) : app(t.fn, c))
-  : t.t === 'const' ? con(t.name, t.args.map((a, j) => (j === i ? c : a)))
+  : t.t === 'const' ? con(t.name, t.args.map((a, j) => (j === i ? c : a)), t.levels)
   : t;
 
 /** The subterm a path leads to, or nothing if the term has changed shape under it. */
@@ -603,7 +757,7 @@ export interface ConvGoal {
  * agree after a further step are handed back as goals for (conv) to weak again.
  */
 export function form(a: Term, b: Term, l: Bound = undefined, r: Bound = undefined): ConvGoal[] | undefined {
-  if (a.t === 'sort' && b.t === 'sort') return a.s === b.s ? [] : undefined;
+  if (a.t === 'sort' && b.t === 'sort') return levelEq(a.level, b.level) ? [] : undefined;
   if (a.t === 'var' && b.t === 'var') {
     const i = boundAt(l, a.name);
     const j = boundAt(r, b.name);
@@ -616,7 +770,14 @@ export function form(a: Term, b: Term, l: Bound = undefined, r: Bound = undefine
     ];
   }
   if (a.t === 'const' && b.t === 'const') {
-    if (a.name !== b.name || a.args.length !== b.args.length) return undefined;
+    if (
+      a.name !== b.name ||
+      a.args.length !== b.args.length ||
+      a.levels.length !== b.levels.length ||
+      !a.levels.every((x, i) => levelEq(x, b.levels[i]))
+    ) {
+      return undefined;
+    }
     return a.args.map((arg, i) => ({ a: arg, b: b.args[i], l, r }));
   }
   if (a.t === 'lam' && b.t === 'lam') {
@@ -660,6 +821,33 @@ export function conv(
 
 /** @deprecated Prefer `conv`; the name the checker used first. */
 export const convertible = conv;
+
+/**
+ * Cumulativity: `A ≤ B` after weakening.
+ *
+ * Sorts follow Sort-level ≤ (Prop ≤ Type<0> ≤ Type<1> ≤ … on concrete numerals). Pi-types
+ * compare with an invariant domain (definitional equality) and a covariant codomain.
+ * Convertible types also count as ≤.
+ */
+export function leq(
+  a: Term,
+  b: Term,
+  delta: Delta = {},
+  l: Bound = undefined,
+  r: Bound = undefined,
+): boolean {
+  if (conv(a, b, delta, l, r)) return true;
+  const left = weak(a, delta);
+  const right = weak(b, delta);
+  if (left.t === 'sort' && right.t === 'sort') return levelLeq(left.level, right.level);
+  if (left.t === 'pi' && right.t === 'pi') {
+    return (
+      conv(left.from, right.from, delta, l, r) &&
+      leq(left.to, right.to, delta, { name: left.param, up: l }, { name: right.param, up: r })
+    );
+  }
+  return false;
+}
 
 /** The same term with the subterm at `path` reduced as far as it goes. */
 export function normaliseAt(t: Term, path: Path, delta: Delta): { term: Term; cut: boolean } {
@@ -730,7 +918,9 @@ class TermParser {
     const here = this.kinds.get(name);
     if (here) return here;
     const def = this.ctx?.get(name);
-    return def && def.params.length === 0 && isKind(def.type) ? def.type : undefined;
+    return def && def.params.length === 0 && def.levels.length === 0 && isKind(def.type)
+      ? def.type
+      : undefined;
   }
 
   /** A name is a type when a binder here opened it, or a definition declares one. */
@@ -746,7 +936,10 @@ class TermParser {
     if (this.ctx === undefined) return false;
     if (this.shadowed.has(name)) return true;
     const def = this.ctx.get(name);
-    return def !== undefined && !(def.params.length === 0 && isKind(def.type));
+    return (
+      def !== undefined &&
+      !(def.params.length === 0 && def.levels.length === 0 && isKind(def.type))
+    );
   }
 
   /**
@@ -758,7 +951,7 @@ class TermParser {
    */
   private arityAt(i: number): number {
     const t = this.toks[i];
-    if (t?.kind === 'star') return 0;
+    if (t?.kind === 'sort') return 0;
     if (t?.kind === 'iden' || t?.kind === 'const') {
       const kind = this.kindOf(t.value);
       return kind ? arityOf(kind) : 0;
@@ -775,7 +968,7 @@ class TermParser {
     if (!t) return false;
     switch (t.kind) {
       case 'all':
-      case 'star':
+      case 'sort':
         return true;
       case 'lambda':
         return bracketed;
@@ -803,7 +996,7 @@ class TermParser {
       case 'iden':
       case 'const':
       case 'open':
-      case 'star':
+      case 'sort':
       case 'all':
       case 'lambda':
         return true;
@@ -871,7 +1064,7 @@ class TermParser {
     let cap = Infinity;
     while (this.i < this.toks.length) {
       const kind = this.toks[this.i].kind;
-      if (kind === 'close' || kind === 'comma' || kind === 'arrow') break;
+      if (kind === 'close' || kind === 'comma' || kind === 'arrow' || kind === 'gt') break;
       // An annotation takes the arguments its head's kind says it takes and no more.
       // Those arguments may be terms — `Vec n` and `Vec @zero()` are types indexed by
       // terms — so a spine stops at the arity, or at a token that cannot be an argument
@@ -887,7 +1080,7 @@ class TermParser {
           t.line,
           columnOf(t),
           t.end + 1,
-          'A type is a declared name, an arrow, a "&" over a type or a term, or "*"',
+          'A type is a declared name, an arrow, a "&" over a type or a term, Prop, Type<ℓ>, or Sort<ℓ>',
         );
       }
       if (parts.length === 0) cap = this.arityAt(this.i);
@@ -907,7 +1100,10 @@ class TermParser {
     if (colon?.kind !== 'colon') {
       const [message, hint] =
         sigil.kind === 'all'
-          ? [`"&${name}" with no type after it`, `Write what it ranges over, as in "&${name} : * ..." over a type, or "&${name} : Nat ..." over a term`]
+          ? [
+              `"&${name}" with no type after it`,
+              `Write what it ranges over, as in "&${name} : Type<0> ..." over a type, or "&${name} : Nat ..." over a term`,
+            ]
           : [`The binder "${name}" has no type on it`, `Write it as "\\${name} : Nat", since nothing in the language is inferred`];
       throw new ScrollError(
         sigil.kind === 'all' ? E.BAD_TYPE : E.MISSING_TYPE,
@@ -922,8 +1118,8 @@ class TermParser {
     return this.under(name, undefined, () => this.scoped(true, () => this.sequence('annotation', colon)));
   }
 
-  /** That a call names a constant in scope, and takes as many arguments as it has params. */
-  private check(at: Token, got: number) {
+  /** That a call names a constant in scope, and takes as many levels and arguments as declared. */
+  private check(at: Token, got: number, levelCount: number) {
     if (!this.ctx) return;
     const def = this.ctx.get(at.value);
     if (!def) {
@@ -936,7 +1132,7 @@ class TermParser {
         `Define it above with "@${at.value} : <type>", or spell the name as it was defined`,
       );
     }
-    if (def.params.length === 0 && isKind(def.type)) {
+    if (def.params.length === 0 && def.levels.length === 0 && isKind(def.type)) {
       throw new ScrollError(
         E.WRONG_SORT,
         `"@${at.value}" is a type, and a type is written as its name`,
@@ -946,8 +1142,22 @@ class TermParser {
         `Write it as "${at.value}", with no brackets after it`,
       );
     }
+    if (def.levels.length !== levelCount) {
+      const want = def.levels.length;
+      throw new ScrollError(
+        E.BAD_ARITY,
+        `"@${at.value}" takes ${count(want, 'universe level')}, and was given ${levelCount}`,
+        at.line,
+        columnOf(at),
+        at.end + 1,
+        want === 0
+          ? `Call it as "@${at.value}(...)" with no level brackets`
+          : `Call it as "@${at.value}<${def.levels.join(', ')}>(...)"`,
+      );
+    }
     const want = def.params.length;
     if (want !== got) {
+      const lv = showLevels(def.levels.map((n) => ({ l: 'param' as const, name: n })));
       throw new ScrollError(
         E.BAD_ARITY,
         `"@${at.value}" takes ${count(want, 'argument')}, and was given ${got}`,
@@ -955,10 +1165,177 @@ class TermParser {
         columnOf(at),
         at.end + 1,
         want === 0
-          ? `Call it as "@${at.value}()"; an axiom takes nothing, and its arrows apply it instead`
-          : `Call it as "@${at.value}(${def.params.map((p) => p.name).join(', ')})"`,
+          ? `Call it as "@${at.value}${lv}()"; an axiom takes nothing, and its arrows apply it instead`
+          : `Call it as "@${at.value}${lv}(${def.params.map((p) => p.name).join(', ')})"`,
       );
     }
+  }
+
+  /** `<level, …>` — rejects an empty `<>`. */
+  private levels(open: Token): Level[] {
+    if (this.toks[this.i]?.kind === 'gt') {
+      throw new ScrollError(
+        E.BAD_TYPE,
+        'Empty universe level brackets',
+        open.line,
+        columnOf(open),
+        open.end + 1,
+        'Write at least one level, as in "<0>" or "<u, v>", or omit the brackets when there are none',
+      );
+    }
+    const out: Level[] = [];
+    for (;;) {
+      out.push(this.level());
+      const next = this.toks[this.i];
+      if (next?.kind === 'comma') {
+        this.i++;
+        continue;
+      }
+      if (next?.kind !== 'gt') {
+        throw new ScrollError(
+          E.UNCLOSED_GROUP,
+          'An opening "<" with no closing ">" on the line',
+          open.line,
+          columnOf(open),
+          open.end + 1,
+        );
+      }
+      this.i++;
+      return out;
+    }
+  }
+
+  /** Optional levels after a constant name: omit only when there are none. */
+  private optLevels(): Level[] {
+    const open = this.toks[this.i];
+    if (open?.kind !== 'lt') return [];
+    this.i++;
+    return this.levels(open);
+  }
+
+  /**
+   * One level: an atom, then zero or more `+ number` postfixes.
+   *
+   * `max` / `imax` are ordinary identifiers that become level operators only here.
+   */
+  private level(): Level {
+    let base = this.levelAtom();
+    while (this.toks[this.i]?.kind === 'plus') {
+      const plus = this.toks[this.i];
+      this.i++;
+      const n = this.toks[this.i];
+      if (n?.kind !== 'number') {
+        throw new ScrollError(
+          E.BAD_TYPE,
+          'A "+" in a universe level must be followed by a number',
+          plus.line,
+          columnOf(plus),
+          plus.end + 1,
+          'Write it as "u+1" or "0+2"',
+        );
+      }
+      this.i++;
+      base = { l: 'add', base, n: parseInt(n.value, 10) };
+    }
+    return base;
+  }
+
+  private levelAtom(): Level {
+    const t = this.toks[this.i];
+    if (!t) {
+      throw new ScrollError(E.BAD_TYPE, 'A universe level was expected', 1, 1);
+    }
+    if (t.kind === 'number') {
+      this.i++;
+      return lvl(parseInt(t.value, 10));
+    }
+    if (t.kind === 'iden') {
+      if (t.value === 'max' || t.value === 'imax') {
+        this.i++;
+        const open = this.toks[this.i];
+        if (open?.kind !== 'lt') {
+          throw new ScrollError(
+            E.BAD_TYPE,
+            `"${t.value}" takes exactly two levels in angle brackets`,
+            t.line,
+            columnOf(t),
+            t.end + 1,
+            `Write it as "${t.value}<a, b>"`,
+          );
+        }
+        this.i++;
+        const args = this.levels(open);
+        if (args.length !== 2) {
+          throw new ScrollError(
+            E.BAD_TYPE,
+            `"${t.value}" takes exactly two levels, and was given ${args.length}`,
+            t.line,
+            columnOf(t),
+            t.end + 1,
+            `Write it as "${t.value}<a, b>"`,
+          );
+        }
+        return { l: t.value, a: args[0], b: args[1] };
+      }
+      this.i++;
+      return { l: 'param', name: t.value };
+    }
+    throw new ScrollError(
+      E.BAD_TYPE,
+      `"${t.raw}" is not a universe level`,
+      t.line,
+      columnOf(t),
+      t.end + 1,
+      'A level is a number, a name, "max<a, b>", "imax<a, b>", or one of those plus a number',
+    );
+  }
+
+  /**
+   * After a `Type` / `Sort` keyword: require `<level>` with exactly one level.
+   * `Prop` takes none.
+   */
+  private sortTerm(kw: Token): Term {
+    if (kw.value === 'Prop') {
+      if (this.toks[this.i]?.kind === 'lt') {
+        throw new ScrollError(
+          E.BAD_TYPE,
+          'Prop takes no universe level',
+          kw.line,
+          columnOf(kw),
+          kw.end + 1,
+          'Write Prop on its own; Type<ℓ> and Sort<ℓ> are the leveled sorts',
+        );
+      }
+      return PROP;
+    }
+    const open = this.toks[this.i];
+    if (open?.kind !== 'lt') {
+      throw new ScrollError(
+        E.BAD_TYPE,
+        `"${kw.value}" needs a universe level in angle brackets`,
+        kw.line,
+        columnOf(kw),
+        kw.end + 1,
+        `Write it as "${kw.value}<0>" or "${kw.value}<u>"`,
+      );
+    }
+    this.i++;
+    const args = this.levels(open);
+    if (args.length !== 1) {
+      throw new ScrollError(
+        E.BAD_TYPE,
+        `"${kw.value}" takes exactly one level, and was given ${args.length}`,
+        kw.line,
+        columnOf(kw),
+        kw.end + 1,
+        `Write it as "${kw.value}<ℓ>"`,
+      );
+    }
+    // Type<ℓ> is Sort-level ℓ+1; Sort<ℓ> is Sort-level ℓ.
+    if (kw.value === 'Type') {
+      return sortAt(normalizeLevel({ l: 'add', base: args[0], n: 1 }));
+    }
+    return sortAt(args[0]);
   }
 
   /**
@@ -995,11 +1372,13 @@ class TermParser {
   private atom(): Term {
     const t = this.toks[this.i];
     switch (t.kind) {
-      case 'star':
+      case 'sort': {
         this.i++;
-        return STAR;
+        return this.sortTerm(t);
+      }
       case 'iden': {
         this.i++;
+        // Reserved sort spellings are tokens of kind `sort`, so an ordinary iden is never one.
         // In an annotation a name is ordinarily a type. A term variable is allowed too,
         // because a kind may be indexed by a term: in `Vec n` the `n` is the same `n` a
         // binder opened, and refusing it would make dependency unwritable.
@@ -1010,7 +1389,7 @@ class TermParser {
             t.line,
             columnOf(t),
             t.end + 1,
-            `Declare it above with "@${t.value} : *", or spell the name as it was declared`,
+            `Declare it above with "@${t.value} : Type<0>", or spell the name as it was declared`,
           );
         }
         return v(t.value);
@@ -1041,8 +1420,13 @@ class TermParser {
         return t.kind === 'lambda' ? lam(t.value, type, body) : pi(t.value, type, body);
       }
       case 'const': {
-        const open = this.toks[this.i + 1];
-        if (!open || open.kind !== 'open' || open.start !== t.end) {
+        this.i++;
+        const levels = this.optLevels();
+        const open = this.toks[this.i];
+        // With no levels the `(` must touch the name; with levels it follows `>`.
+        const tight =
+          levels.length === 0 ? open && open.kind === 'open' && open.start === t.end : open?.kind === 'open';
+        if (!tight || !open) {
           throw new ScrollError(
             E.CALL_NEEDS_ARGS,
             `"@${t.value}" is a constant, so it has to be called`,
@@ -1052,10 +1436,10 @@ class TermParser {
             `Write its arguments straight after the name, as in "@${t.value}(x)", or "@${t.value}()" if it takes none`,
           );
         }
-        this.i += 2;
+        this.i++;
         const args = this.args(open);
-        this.check(t, args.length);
-        return con(t.value, args);
+        this.check(t, args.length, levels.length);
+        return con(t.value, args, levels);
       }
       default:
         throw new ScrollError(
@@ -1064,7 +1448,7 @@ class TermParser {
           t.line,
           columnOf(t),
           t.end + 1,
-          'A term is made of names, brackets, application, "\\" and "&" binders, "*" and calls',
+          'A term is made of names, brackets, application, "\\" and "&" binders, Prop, Type<ℓ>, Sort<ℓ> and calls',
         );
     }
   }

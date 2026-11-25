@@ -1,11 +1,12 @@
 # The scroll language
 
-A notes-writing language that renders like Markdown and parses like Python, with the
-Calculus of Constructions in it — every edge of the λ-cube. Every term in a note is typed and
-reduced when the note is built, so a page is static HTML and a reader runs no JavaScript to
-read a derivation. There is no Markdown syntax: structure comes from indentation and blank
-lines, and the only meaningful characters inside a line are four sigils and seven structural
-marks.
+A notes-writing language that renders like Markdown and parses like Python, with an Extended
+Calculus of Constructions in it — Lean-style explicit universe levels, cumulative on concrete
+numerals (`Prop ≤ Type<0> ≤ Type<1> ≤ …`), impredicative into Prop, predicative elsewhere.
+Every term in a note is typed and reduced when the note is built, so a page is static HTML and
+a reader runs no JavaScript to read a derivation. There is no Markdown syntax: structure comes
+from indentation and blank lines, and the only meaningful characters inside a line are four
+sigils and the structural marks.
 
 This document is the specification and the implementation map. The grammar below is the
 normative one; it is the grammar from the design discussion with the holes closed, and each
@@ -32,20 +33,28 @@ types.
 A sigil is only a sigil when an identifier touches it, so `# hash` and a lone `@` are plain
 text.
 
-Seven characters are structural rather than naming, because a term and its types need them:
+Nine characters (and one digraph) are structural rather than naming, because a term, its
+types and its universe levels need them:
 
 | Written | In a term or a type |
 | --- | --- |
 | `(` `)` | bracket part of either |
-| `,` | separates the arguments of a call, and the params of a term line |
+| `,` | separates the arguments of a call, the params of a term line, and levels |
 | `=` | divides a term line from the params in front of it |
 | `:` | opens a type, on a param, a binder or a definition head |
 | `->` | builds a function type, grouping to the right |
-| `*` | the sort of a type; may stand in a kind (`* -> *`) |
+| `<` `>` | universe level brackets (`Type<0>`, `@id<u>()`, `max<a,b>`) |
+| `+` | postfix on a level (`u+1`) |
+
+Universes are written as reserved words with explicit levels: `Prop`, `Type<ℓ>`, and
+`Sort<ℓ>` (`Type`/`Sort` take exactly one level). Internally every sort is a Sort-level
+(`Prop = 0`, `Type<ℓ> = ℓ+1`); definitionally `Sort<0> ≡ Prop` and `Sort<n+1> ≡ Type<n>`.
+A lone `*` is ordinary text. `max`/`imax` are ordinary identifiers that act as level
+operators only in level position.
 
 They are tokens everywhere, but only a term or a type gives them a meaning; in prose they
-print as themselves, so `(brackets)`, a comma, a colon, an arrow `->`, a `*` and a stray `=`
-all need no escape.
+print as themselves, so `(brackets)`, a comma, a colon, an arrow `->` and a stray `=` all need
+no escape.
 
 Everything else is text: `**stars**`, backticks, `{`, `;`, `-`, `>`, `1.` and `|` are literal
 characters with no interpretation.
@@ -87,13 +96,12 @@ before it is correct, and a stray word is not worth an error.
 ### Escapes
 
 `\` followed by a character that cannot start an identifier is an escape producing that
-character literally: `\@`, `\:`, `\#`, `\\`, `\(`, `\=`, `\*`, and equally `\{` or `\-` for
+character literally: `\@`, `\:`, `\#`, `\\`, `\(`, `\=`, and equally `\{` or `\-` for
 characters that need no escaping at all.
 
-This is unambiguous because `\` followed by a letter or digit is always a lambda, and it
-reads the way LaTeX already does. A `\` at the end of a line has nothing to escape and is
-text. `\=` is the one escape a paragraph is likely to need, since a line starting with a bare
-`=` is a term.
+This is unambiguous because `\` followed by a letter is always a lambda, and it reads the way
+LaTeX already does. A `\` at the end of a line has nothing to escape and is text. `\=` is the
+one escape a paragraph is likely to need, since a line starting with a bare `=` is a term.
 
 ## 2. Grammar
 
@@ -107,31 +115,40 @@ quote     : INDENT section DEDENT
 heading   : line NEWLINE quote
 list      : (line | heading) (NEWLINE (line | heading))+
 
-defn      : const typing? (NEWLINE quote)?
+defn      : const levels? typing? (NEWLINE quote)?  on a defn, each level must be an iden
 typing    : ":" term                                a type is a term; what level it stands at
                                                     is settled by checking, not by the grammar
 termline  : params "=" term
 params    : "" | params "," iden typing             every free variable of the term, typed
 term      : iden                                    a variable, or a nullary definition by name
-          | "*"                                     the sort of a type; `$` is not in the grammar
+          | sort                                    a universe: Prop, Type<ℓ>, or Sort<ℓ>
           | "(" term ")"                            bracketing only
           | term term                               application, associating left; in a type,
                                                     a kind applied to term indices (`Vec n`)
           | term "->" term                          a `&` with a dead binder, grouping right
           | lambda typing term                      abstraction; the binder carries its type
           | quant typing term                       a Π; over a live binder, dependent
-          | const tuple                             a call; the name must be in Δ, with this arity
+          | const                                   a call; levels and args must match Δ
+const     : "@" iden levels? tuple                  call sites write levels explicitly
 tuple     : "(" ")" | "(" term ("," term)* ")"      any terms, in a call
+level     : number | level "+" number | "max" levels | "imax" levels | iden
+levels    : "<" level ("," level)* ">"              reject empty `<>`; omit only when arity 0
+                                                    max/imax take exactly 2 levels
 
-iden      : [_A-Za-z0-9]+
-const     : "@" iden
+iden      : [_A-Za-z][_A-Za-z0-9]*
+number    : [0-9]+                                  leading zeros ignored (`01` → 1)
+sort      : "Prop" | "Type" levels | "Sort" levels  Type/Sort: exactly 1 level; Prop takes none
 underline : "#" iden
 lambda    : "\" iden
 quant     : "&" iden
-escape    : "\" <char not matching [_A-Za-z0-9]>
+escape    : "\" <char not matching [_A-Za-z]>
 text      : <run of characters that is none of the above>
-word      : iden | const | underline | lambda | quant | escape | text
+word      : iden | sort | number | const | underline | lambda | quant | escape | text
 ```
+
+There is **no level inference**. If a definition has level parameters, every call must write
+them (`@id<1>() Nat`, not bare `@id() Nat`). Omit `<>` only when there are zero level params.
+`Prop`, `Type` and `Sort` are reserved and cannot be defined.
 
 `heading` and the second alternative of `list` are the same production. They are told apart
 by how many of them stand together, which is the one rule worth remembering:
@@ -177,13 +194,12 @@ comma where there is nothing to separate, is `S028`.
 `term term` and `term type` are the same shape, so `f x` and `f Nat` have to be told apart,
 and they are told apart by **what the name was declared to be**. Nothing in the language is
 inferred, so by the time an argument is read it is already settled whether it names a type:
-either some `@Name : *` declared it, or a binder standing over it opened it — a `\X : *`, a
-`&X : *`, or a `X : *` among the params of the line. Everything else is a term.
+either some `@Name : Type` declared it, or a binder standing over it opened it — a
+`\X : Type`, a `&X : Type`, or a `X : Type` among the params of the line. Everything
+else is a term.
 
-One token decides it, because every type starts with a name, a bracket or a `&`, and a
-bracket is decided by what it opens. A `*` deliberately does **not** start one: it is a sort,
-there is nothing to instantiate at it, and letting it through here would turn a clear `S028`
-into an obscure type error.
+One token decides it, because every type starts with a name, a sort, a bracket or a `&`, and a
+bracket is decided by what it opens.
 
 A type in argument position is as greedy as an annotation, so `f Nat -> Nat` takes the whole
 arrow; there is no other reading, an arrow being nothing a term could contain.
@@ -245,9 +261,12 @@ line in it:
 
 | Head | Body | Is | Δ holds |
 | --- | --- | --- | --- |
-| `@Nat : *` | prose, no term line | a **type** | the name, as a type |
+| `@Nat : Type<0>` | prose, no term line | a **type** | the name, as a type |
 | `@suc : Nat -> Nat` | prose, no term line | an **axiom** | a declared type, no params, no body |
 | `@two : Nat` | prose and one term line | a **descriptive** definition | the type, the params of its term line, and the term |
+| `@id<u> : &X : Sort<u> X -> X` | term line | **universe-polymorphic** | level params, type scheme, params, body |
+
+`Prop`, `Type` and `Sort` are reserved: `@Prop : …`, `@Type : …` and `@Sort : …` are `S041`.
 
 A descriptive definition takes its params from its term line, not from its head `[fix]`, and
 the type in the head is the type of the *body* rather than of the constant seen as a function.
@@ -282,60 +301,67 @@ Nothing is inferred. Every binder, every free variable and every constant carrie
 type, which is why a term line begins by giving its free variables types — those params are
 the initial Γ, and a free variable not among them is `S037`.
 
-The system is the **Calculus of Constructions**: every edge of the λ-cube. One grammar is
-read at every level — a type is a term — and what a system of the cube *is* is the pairs of
-sorts (form) will take. This one takes all four:
+The system is an **Extended Calculus of Constructions** with Lean-style explicit universe
+levels. One grammar is read at every level — a type is a term — and sorts are stored as
+Sort-levels (`Prop = 0`, `Type<ℓ> = ℓ+1`). Universes are cumulative on concrete numerals:
 
 ```
-(*,*)   a term from a term    Nat -> Nat, and &n : Nat (Vec n) when the binder is live
-($,*)   a term from a type    ΠX.X -> X
-($,$)   a type from a type    * -> *
-(*,$)   a type from a term    Nat -> *, and &n : Nat *
+Prop ≤ Type<0> ≤ Type<1> ≤ Type<2> ≤ …
 ```
 
-`$` itself is not in the grammar: it is printed when a derivation reaches a kind, and nowhere
-an author can write it, so nothing can be bound over it.
+with `(sort)`: `Sort ℓ : Sort (ℓ+1)`. Pi-types live at `Sort(imax u v)` where `u`/`v` are the
+Sort-levels of domain and codomain — **impredicative into Prop** (`imax(_, 0) → 0`) and
+**predicative** elsewhere (`imax` becomes `max` when the codomain level is a positive numeral).
+Level expressions are normalized before ≃/≤: fold numerals in `+`/`max`; simplify `imax` when
+its second argument is a numeral; with level parameters, `≤` is conservative (equal after
+normalize, or both closed numerals).
 
 ```
-(sort)   Γ ⊢ * : $
+(sort)   Γ ⊢ Sort ℓ : Sort (ℓ+1)
 (var)    Γ ⊢ x : σ                                      if x:σ ∈ Γ
 (appl)   Γ ⊢ M : &x:σ.τ   Γ ⊢ N : σ    ⟹    Γ ⊢ M N : τ[x := N]
 (abst)   Γ, x:σ ⊢ M : τ               ⟹    Γ ⊢ λx:σ.M : &x:σ.τ
-(form)   Γ ⊢ σ : s₁   Γ, x:σ ⊢ τ : s₂ ⟹    Γ ⊢ &x:σ.τ : s₂
+(form)   Γ ⊢ σ : Sort u   Γ, x:σ ⊢ τ : Sort v ⟹  Γ ⊢ &x:σ.τ : Sort (imax u v)
 (conv)   Γ ⊢ M : σ    σ ≃ τ           ⟹    Γ ⊢ M : τ
-(const)  Γ ⊢ a₁ : σ₁ … Γ ⊢ aₙ : σₙ    ⟹    Γ ⊢ @F(a₁…aₙ) : τ
-                                             if F was declared `: τ` with params p₁:σ₁ … pₙ:σₙ
+(cumul)  Γ ⊢ M : σ    σ ≤ τ           ⟹    Γ ⊢ M : τ
+(const)  Γ ⊢ a₁ : σ₁[ℓ…] …            ⟹    Γ ⊢ @F<ℓ…>(a₁…aₙ) : τ[ℓ…][a…]
+                                             levels must match F's level arity; then substitute
 ```
 
 Conversion is the triple **(weak)**, **(form)**, **(conv)** in `term.ts`. Both sides are
 reduced to weak-head normal form; their outer constructors are matched; the pieces convert —
 including the term indices of a dependent type, so `Vec ((\k : Nat k) zero)` is `Vec zero`.
-Weakening is silent — Γ is a list the rules append to. Instantiation is **impredicative** at
-`($,*)`, and CoC is still strongly normalising, so §4 may go on reducing everything where it
-is written.
+When unfolding delta, level arguments are substituted into the body scheme as well.
+Cumulativity is separate: sorts rise along the hierarchy, and Pi-types compare with an
+invariant domain and a cumulative codomain. Weakening is silent — Γ is a list the rules
+append to. Self-application of a polymorphic identity needs Prop (impredicative); over
+`Type<ℓ>` the same Π lives one universe up.
 
 Two types are equal up to α and β, so `ΠX.X→X` and `ΠY.Y→Y` are one type, and so are
-`(\X : * X) Nat` and `Nat`. A type operator is an ordinary definition at kind `* -> *`; a
-type family is one at kind `Nat -> *`. Applying a dependent function substitutes into the
-codomain: that is ordinary β, and it is what makes `(\n : Nat \x : Vec n x) zero` have
-type `Vec zero -> Vec zero`.
+`(\X : Type<0> X) Nat` and `Nat`. A type operator is an ordinary definition at kind
+`Type<0> -> Type<0>`; a type family is one at kind `Nat -> Type<0>`. Applying a dependent
+function substitutes into the codomain: that is ordinary β, and it is what makes
+`(\n : Nat \x : Vec n x) zero` have type `Vec zero -> Vec zero`.
 
-A param annotated `*` opens a type variable rather than typing a term one, which is how a
-term line says what it is polymorphic in, and a `*` param of a definition takes a type at
-every call. What is put in reaches the params after it and the declared type as well, so
-`@ap : Y` with params `X : *, Y : *, f : X -> Y, x : X` has type `B` at `@ap(Nat, B, g, n)`.
-A definition's head is therefore read **after** its body, which is where those names come
-from — a descriptive definition already took its params from its term line and declared the
-type of its body rather than of itself, so the head already depended on what is written
-below it.
+Universe polymorphism is written with level parameters on the definition head and explicit
+levels at every call: `@id<u> : &X : Sort<u> X -> X` with body `\X : Sort<u> \x : X x`,
+called as `@id<1>() Nat` (since `Nat : Type<0> = Sort<1>`). A param annotated `Type<0>`
+(or `Prop`, or any universe) opens a type variable rather than typing a term one, which is
+how a term line says what it is polymorphic in at the type level, and such a param of a
+definition takes a type at every call. What is put in reaches the params after it and the
+declared type as well, so `@ap : Y` with params `X : Type<0>, Y : Type<0>, f : X -> Y, x : X`
+has type `B` at `@ap(Nat, B, g, n)`. A definition's head is therefore read **after** its
+body, which is where those names come from — a descriptive definition already took its params
+from its term line and declared the type of its body rather than of itself, so the head
+already depended on what is written below it.
 
 Γ is a list rather than a map, because (abst) appends to it and the order is what a reader
 follows. A later entry shadows an earlier one of the same name, so it is searched from the
-right. It holds type variables as well as term ones, written `X:∗`.
+right. It holds type variables as well as term ones, written `X:Type<0>`.
 
 A type may stand **inside** a term, as what a `Π` is waiting for, but not be the whole of
-one. `*` is its sort, a term line is for terms, and a line whose term comes out at `*` is a
-type error rather than a term.
+one. A universe is its sort, a term line is for terms, and a line whose term comes out at a
+universe is a type error rather than a term.
 
 `check.ts` returns a **derivation tree** rather than a type, because the tree is the thing a
 reader is shown. The last thing a descriptive definition has to get right is checked once the
@@ -439,10 +465,10 @@ name afterwards, because by then that is what it is. A call with a body contract
 settled, so by the last line the term is in **normal form** and there is no separate
 reduction underneath.
 
-A term with free variables opens on the context its params declared — the one line anywhere
-that writes Γ out — and a closed term starts on its first binder or first settled subterm,
-with no empty opening line. The **last
-line has no term**, since its reason already carries the whole of it.
+Every term opens on its written form, with no focus. Free variables fill the right with the
+context the params declared — the one line anywhere that writes Γ out; a closed term keeps
+the right empty. The **last line has no term**, since its reason already carries the whole of
+it.
 
 Where the root is itself the call being settled, there is one more line. A reason is about the
 subterm its rule was applied to, so the root's reason speaks of the term *before* it
@@ -472,7 +498,7 @@ for the params *all at once*; done one after another, the second substitution co
 into what the first had put there.
 
 A binder over a type is a redex like any other, and what it does with what it is given is
-put it into the **annotations** of its body rather than into its variables: `(λX:∗.M) A`
+put it into the **annotations** of its body rather than into its variables: `(λX:Type.M) A`
 steps to `M` with `A` written wherever `X` was. A binder that would catch a free name of `A`
 moves aside first, counting up from its own name as a term binder does. A call can take
 types and terms together, and both go in at once for the same reason — a call taking two
@@ -519,10 +545,10 @@ to read a derivation.
 | File | Role |
 | --- | --- |
 | `lines.ts` | Splits physical lines, counts leading spaces, flags tabs. The pre-lexer; indentation is validated by the parser, not here. |
-| `tokens.ts` | The lexer. Scans one line into `const`, `underline`, `lambda`, `all`, `iden`, `text` (escapes included) and the seven structural marks, each with its line, its `[start, end)` offsets and the whitespace in front of it. It knows no structure, because a line has none. |
+| `tokens.ts` | The lexer. Scans one line into `const`, `underline`, `lambda`, `all`, `iden`, `sort`, `number`, `text` (escapes included) and the structural marks, each with its line, its `[start, end)` offsets and the whitespace in front of it. It knows no structure, because a line has none. |
 | `ast.ts` | Six block kinds — `line`, `heading`, `quote`, `list`, `term`, `defn` — plus `ListItem`. Every prose node keeps the tokens it was written with and the lines it spans; a `term` node keeps a parsed `Term`, its params, the type expected of it and the Δ it can reach, and a `defn` keeps its name, its declared type, its params and its body. |
-| `term.ts` | CoC as one grammar: `Term`/`Type`, sorts `*` and `$` (the latter unspeakable), `Delta`, the parser (annotations accept term indices up to a kind's arity), free variables, capture-avoiding substitution into every annotation, `reachable`, `size`, **(weak)** / **(form)** / **(conv)** for definitional equality, `reduceOnce` / `normalForm` for the derivation's strong reduction, and `Path` with `at`, `replaceAt`, `normaliseAt`. |
-| `check.ts` | The rules of §3b — including (form) and (conv) — producing a `Deriv` tree; `trace`, which writes a tree out as the column of lines of §4; and the comparison of a descriptive definition's declared type against the one derived. |
+| `term.ts` | ECC as one grammar: `Term`/`Type`, Sort-level `Level`, `normalizeLevel` / `levelEq` / `levelLeq` / `formSort` / `leq`, `substLevels`, `Delta` with `levels`, the parser (levels, sorts, annotations accept term indices up to a kind's arity), free variables, capture-avoiding substitution into every annotation, `reachable`, `size`, **(weak)** / **(form)** / **(conv)** for definitional equality, cumulativity via `leq`, `reduceOnce` / `normalForm` for the derivation's strong reduction, and `Path` with `at`, `replaceAt`, `normaliseAt`. |
+| `check.ts` | The rules of §3b — including (form), (conv) and (cumul) — producing a `Deriv` tree; `trace`, which writes a tree out as the column of lines of §4; and the comparison of a descriptive definition's declared type against the one derived. |
 | `tex.ts` | A name to TeX by the rules of §1 under a face, a type, a term with only the brackets that change the reading, written against a `Display` saying which binders and constants are settled, a judgement, and a line of a trace. `texOfSymbol` is the prose-only variant that may name a symbol. Also the KaTeX calls, which are the only place anything touches KaTeX. |
 | `parse.ts` | Recursive descent on indentation, carrying Δ. `blocks(depth, scope)` reads runs until a line shallower than `depth` and returns; `run(depth, scope)` collects the lines of one run with their bodies and decides, from how many there are, whether they make a paragraph, a heading or a list. Validating indentation, refusing to consume the blank lines before a dedent, adding a definition to the scope only after its own body is parsed, and the strict/soft split of §2 are the subtle parts. It is also where a descriptive definition is type-checked, because what that decides is whether the name may be called at all. |
 | `render.ts` | Tree to HTML: the six block renderings, the three inline ones, slugs, and the heading list for the table of contents. A term block is checked and reduced here, which is the one place the renderer does more than translate — the derivation is what a term line *renders as*, and it is a pure function of it. |
@@ -561,11 +587,12 @@ the note is published.
 | `S033` | a definition body holding more than one term line |
 | `S034` | a type that does not parse |
 | `S035` | a type name nothing in scope declares |
-| `S036` | a `*` used as part of an arrow rather than as a whole type |
+| `S036` | retired: `*` is no longer a sort token |
 | `S037` | a free variable in a term line that the params do not give a type |
 | `S038` | a type used as a term, or a term used as a type |
 | `S039` | the same name given a type twice in one params list |
 | `S040` | a binder or a param with no type after it |
+| `S041` | a definition whose name is a reserved sort (`Prop`, `Type`, or `Sort`) |
 
 `S004` through `S024`, and every `D` code, are retired and must not be reused. They belonged
 to a formal layer of definitions, types and name resolution that this language does not have.
@@ -576,8 +603,8 @@ log must not come to mean something new.
 
 These are decisions taken here that are cheap to reverse:
 
-- `iden` is `[_A-Za-z0-9]+` as specified, which is ASCII only and admits `123` as a name.
-  One regex in `tokens.ts` changes it back to `/[\p{L}\p{N}_]+/u`.
+- `iden` is `[_A-Za-z][_A-Za-z0-9]*` and `number` is `[0-9]+`, ASCII only. Digits alone are
+  never a name. One regex in `tokens.ts` widens it to `/[\p{L}\p{N}_]+/u` if needed.
 - A sigil takes one identifier, so there is no way to mark up a phrase: `@two words` is the
   constant `two` and then the word `words`. A bracketed form, `@{two words}`, would need
   braces to be structural again.
@@ -599,8 +626,8 @@ These are decisions taken here that are cheap to reverse:
   until somebody wants one.
 - Brackets in a type are a `[fix]`: the sketch had no bracket form, which leaves a left-nested
   arrow like `(Nat -> Nat) -> Nat` with no way to be written.
-- `$` is not in the grammar. It is printed when a kind is reached, and an author who wants
-  to quantify over kinds has no spelling for it — which is what keeps this λω.
+- Universes are open-ended Sort-levels with explicit syntax; there is no separate unspeakable
+  `$`. An author who wants a higher universe writes `Type<1>`, `Type<2>`, … or `Sort<ℓ>`
 - A term line with a misspelt type renders as prose rather than an error, which is the price
   of `Note:` being a sentence (§2).
 - A type error is written into the block rather than stopping the compile, so a note with
@@ -629,8 +656,9 @@ These are decisions taken here that are cheap to reverse:
 - Definitions cannot recurse, and there is no fixed point operator. With types that is no
   longer only a safety measure: a fixed point operator is not typable in λ2 either, so
   recursion would have to arrive as an axiom.
-- The system is CoC. There is no fifth sort and no cumulativity: a type is not a kind, and
-  `$` remains unspeakable.
+- The system is ECC with Lean-style universes and cumulativity. There is no universe
+  polymorphism, no inductive types, and no tactics — Lean is a reference for the hierarchy
+  only.
 - A `&` whose body never uses what it binds is printed as an arrow. The binder is still in
   the node (as `_`), so α-equality and conversion treat `Nat -> B` and `&x : Nat B` as one.
 - A constant is the name rule plus weight, so a one-letter constant is a bold italic letter

@@ -72,9 +72,9 @@ export const E = {
   TOO_MANY_TERMS: 'S033',
   /** A `:` with nothing after it that could be a type. */
   BAD_TYPE: 'S034',
-  /** A base type nothing in scope declares `: *`. */
+  /** A base type nothing in scope declares. */
   UNKNOWN_TYPE: 'S035',
-  /** A `*` anywhere but as a type on its own. */
+  /** Retired: `*` is no longer a sort token. */
   STAR_IN_TYPE: 'S036',
   /** A free variable in a term line that the params do not give a type to. */
   FREE_VARIABLE: 'S037',
@@ -84,4 +84,6 @@ export const E = {
   DUPLICATE_PARAM: 'S039',
   /** A binder with no type on it, which cannot be inferred because nothing here is. */
   MISSING_TYPE: 'S040',
+  /** A definition whose name is a predefined sort (`Prop`, `Type`, or `Sort`). */
+  RESERVED_NAME: 'S041',
 } as const;

@@ -29,7 +29,7 @@ Sigils
 
   A backslash before any character that cannot start a name writes that character literally. So \@, \#, \&, \(, \: and \\ are ordinary text, which is how the four lines above were typed.
 
-  Seven more characters are structural rather than naming, because a term and its types need them: \( and \) bracket part of either, a comma separates arguments and params, a \: opens a type, an arrow builds one, a \* is the sort of a type, and a \= divides a term line from the params in front of it. In prose they are printed as themselves, so (brackets), a comma, a colon, an arrow -> and a = all need no escape.
+  Six more characters are structural rather than naming, because a term and its types need them: \( and \) bracket part of either, a comma separates arguments and params, a \: opens a type, an arrow builds one, a \= divides a term line from the params in front of it, and \< \> \+ write universe levels. Universes are written Prop, Type\<ℓ\>, and Sort\<ℓ\> rather than as marks. In prose the marks print as themselves, so (brackets), a comma, a colon, an arrow -> and a = all need no escape.
 
   There is no emphasis character. The colon used to be one and now opens a type instead.
 
@@ -92,9 +92,9 @@ Structure comes from indentation
 Types and terms
   Nothing anywhere is inferred. Every binder, every free variable and every constant carries the type written for it, which is why a term line below begins by giving its free variables types.
 
-  A type is a declared name, an arrow between two types, a \& over one of either, or a \*. A declaration of \* declares a type and nothing else, which is where every type on this page starts.
+  A type is a declared name, an arrow between two types, a \& over one of either, or a universe (Prop, Type\<ℓ\>, or Sort\<ℓ\>). A declaration at Type\<0\> declares a type and nothing else, which is where every type on this page starts.
 
-  @Nat : *
+  @Nat : Type<0>
     The natural numbers, declared and left at that. Nothing in the language says what one is; a base type is a name, and that is all a type needs to be.
 
   @zero : Nat
@@ -117,7 +117,7 @@ Types and terms
   Reading a type
     Arrows group to the right, so \Nat -> \Nat -> \Nat is a function taking a \Nat and giving back another function. Brackets group and do nothing else, so \(\Nat -> \Nat) -> \Nat is the other reading: a function whose own argument is a function.
 
-    A name nothing declares is not a type, so a misspelt one is caught rather than quietly believed. A \* is never built into a type: it stands on its own to declare one, and as the thing a binder abstracts over, and nowhere else.
+    A name nothing declares is not a type, so a misspelt one is caught rather than quietly believed. A universe stands on its own as a sort, and as the thing a binder abstracts over.
 
     A \& is one binder covering two things, and which it is depends on what follows the colon. Over a term it is the arrow it was always a way of writing — \&x \: \Nat \Nat is \Nat -> \Nat, and the name is dead, because a type is built out of type names and \x is not one. Over a type it is a \Pi, and there the name is live. Both halves run as far right as they can, so neither needs a bracket to say where it ends.
 
@@ -128,7 +128,7 @@ Types and terms
 
     An axiomatic definition says only the type. There is no term line, so nothing says what the constant is and it never unfolds, which is the point of declaring one. @zero and @succ are both axioms.
 
-    A declaration of \* is the third kind, and it declares a type rather than a term, as @Nat does.
+    A declaration at Type<0> is the third kind, and it declares a type rather than a term, as @Nat does.
 
     Params and arity
       A descriptive definition takes its params from its term line rather than from its head, and the type in its head is the type of the body rather than of the constant as a function. So @twice, whose term line is
@@ -216,51 +216,56 @@ Types and terms
       = @broken(@zero())
 
   The second order
-    A binder annotated \* abstracts over a type rather than over a term, and what it takes is written where an argument is written. So the identity is written once and used at every type.
+    A binder annotated with a universe abstracts over a type rather than over a term, and what it takes is written where an argument is written. Universe polymorphism is explicit: level parameters on the definition, and levels written at every call. Nat : Type\<0\> is Sort\<1\>, so the identity at Nat is called at level 1.
 
-    @id : &X : * X -> X
-      Whatever it is given, given back.
+    @id<u> : &X : Sort<u> X -> X
+      Whatever it is given, given back — at every universe.
 
-      = \X : * \x : X x
+      = \X : Sort<u> \x : X x
 
-    = @id() Nat @zero()
+    = @id<1>() Nat @zero()
 
     Handing a term where a type was wanted is the same kind of mistake one level up:
 
-    = @id() @zero() @zero()
+    = @id<1>() @zero() @zero()
 
     The type of that binder is a \Pi, written with the \& the arrow is written with, which is why the two live under one mark: a type abstraction is an abstraction, and an instantiation is an application. The four rules are still four, and the derivation reads exactly as it did before — the only new thing in it is a type standing where a term stands.
 
     A type gets no line of its own in a derivation, for the reason a variable gets none: it is not a term and has no type, so the rule that reads it has already said what it did with it.
 
-    = \X : * \x : X x
+    = \X : Type<0> \x : X x
 
-    What tells @id() Nat from @twice(...) is not the shape, which is the same shape. It is that \Nat was declared a type and so can only be one. Nothing in the language is inferred, so by the time an argument is read it is already settled which it is, and a bracket is settled by what it opens.
+    What tells @id\<1\>() Nat from @twice(...) is not the shape, which is the same shape. It is that \Nat was declared a type and so can only be one. Nothing in the language is inferred, so by the time an argument is read it is already settled which it is, and a bracket is settled by what it opens.
 
-    Instantiation is impredicative: a \Pi may be instantiated at any type at all, quantified ones and itself included.
+    Into Prop, instantiation is impredicative: a \Pi over Prop may be instantiated at any type at all, quantified ones and itself included. Over Type\<ℓ\> the same move is predicative, so self-application needs Prop.
 
-    = @id() (&X : * X -> X) @id()
+    @idP : &X : Prop X -> X
+      The identity again, now over propositions.
 
-    Two types are the same up to the name a \Pi binds, so a definition declared with one name and written with another still matches. With operators they are the same up to reduction too: a type written as a redex is the type it reduces to, and (conv) is the rule that says so.
+      = \X : Prop \x : X x
 
-    A param annotated \* opens a type variable, which is how a term line says what it is polymorphic in, and a definition with one takes a type at every call. What is put in reaches the params after it and the declared type with them.
+    = @idP() (&X : Prop X -> X) @idP()
+
+    Two types are the same up to the name a \Pi binds, so a definition declared with one name and written with another still matches. With operators they are the same up to reduction too: a type written as a redex is the type it reduces to, and (conv) is the rule that says so. Cumulativity is the other way a type may stand where another was wanted: Prop ≤ Type<0> ≤ Type<1> ≤ …, and (cumul) is the rule that says so.
+
+    A param annotated Type<0> opens a type variable, which is how a term line says what it is polymorphic in, and a definition with one takes a type at every call. What is put in reaches the params after it and the declared type with them.
 
     @ap : Y
       A function, and something to give it.
 
-      X : *, Y : *, f : X -> Y, x : X = f x
+      X : Type<0>, Y : Type<0>, f : X -> Y, x : X = f x
 
     = @ap(Nat, Nat, @succ(), @zero())
 
-    A type can stand inside a term but cannot be the whole of one. A \* is its sort, a term line is for terms, and a line whose term comes out at \* is reported like any other type error.
+    A type can stand inside a term but cannot be the whole of one. A universe is its sort, a term line is for terms, and a line whose term comes out at a universe is reported like any other type error.
 
   Types depending on types
-    A \* may stand in an arrow, and then the arrow is a kind: the type of a type operator. The same binder, the same application, and the same four rules that worked a level down work here — what changed is only which pairs of sorts (form) will take.
+    Type<0> may stand in an arrow, and then the arrow is a kind: the type of a type operator. The same binder, the same application, and the same four rules that worked a level down work here — what changed is only which pairs of sorts (form) will take.
 
-    @List : * -> *
+    @List : Type<0> -> Type<0>
       A type from a type, as the identity on types.
 
-      = \X : * X
+      = \X : Type<0> X
 
     = \x : List Nat x
 
@@ -269,11 +274,11 @@ Types and terms
     @one : Nat
       Zero, under a type that only looks different.
 
-      = (\X : * \x : X x) (List Nat) @zero()
+      = (\X : Type<0> \x : X x) (List Nat) @zero()
 
-    The last edge of the cube is a type depending on a term. Nat -> \* is a kind, and a binder over a number may occur in a type that follows it.
+    The last edge is a type depending on a term. Nat -> Type<0> is a kind, and a binder over a number may occur in a type that follows it.
 
-    @Vec : Nat -> *
+    @Vec : Nat -> Type<0>
       A type from a number, as Nat again — enough to show the dependency.
 
       = \n : Nat Nat

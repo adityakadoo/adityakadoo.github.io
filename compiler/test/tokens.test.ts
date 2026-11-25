@@ -17,17 +17,23 @@ test('each sigil needs an identifier directly after it', () => {
 });
 
 test('an ampersand is a sigil, and a lone one is plain text like any other', () => {
-  assert.deepEqual(toks('&X : *'), ['all:X', 'colon::', 'star:*']);
+  assert.deepEqual(toks('&X : Type<0>'), [
+    'all:X',
+    'colon::',
+    'sort:Type',
+    'lt:<',
+    'number:0',
+    'gt:>',
+  ]);
   assert.deepEqual(toks('a & b'), ['iden:a', 'text:&', 'iden:b']);
-  // Escaped, so a note can write one and mean it.
   assert.deepEqual(toks('\\&X'), ['text:&', 'iden:X']);
 });
 
 test('a sigil with no identifier after it is plain text', () => {
   assert.deepEqual(toks('# hash'), ['text:#', 'iden:hash']);
   assert.deepEqual(toks('@ at'), ['text:@', 'iden:at']);
-  // The colon opens a type, so it is structural rather than a sigil; prose prints it.
-  assert.deepEqual(toks('cost: 4'), ['iden:cost', 'colon::', 'iden:4']);
+  // Digits are numbers, not identifiers.
+  assert.deepEqual(toks('cost: 4'), ['iden:cost', 'colon::', 'number:4']);
 });
 
 test('a sigil only takes the identifier it touches', () => {
@@ -45,9 +51,42 @@ test('an arrow is one token, and a lone dash is still text', () => {
   assert.deepEqual(toks('a - b'), ['iden:a', 'text:-', 'iden:b']);
 });
 
-test('a star is structural, so a type can be one, and prose prints it as itself', () => {
-  assert.deepEqual(toks('@Nat : *'), ['const:Nat', 'colon::', 'star:*']);
-  assert.deepEqual(toks('**bold**'), ['star:*', 'star:*', 'iden:bold', 'star:*', 'star:*']);
+test('Prop, Type and Sort are sort keywords; levels use < > and +', () => {
+  assert.deepEqual(toks('@Nat : Type<0>'), [
+    'const:Nat',
+    'colon::',
+    'sort:Type',
+    'lt:<',
+    'number:0',
+    'gt:>',
+  ]);
+  assert.deepEqual(toks('Prop'), ['sort:Prop']);
+  assert.deepEqual(toks('Type'), ['sort:Type']);
+  assert.deepEqual(toks('Sort'), ['sort:Sort']);
+  assert.deepEqual(toks('Type_1'), ['iden:Type_1']);
+  assert.deepEqual(toks('Sort<u+1>'), [
+    'sort:Sort',
+    'lt:<',
+    'iden:u',
+    'plus:+',
+    'number:1',
+    'gt:>',
+  ]);
+  assert.deepEqual(toks('max<a, b>'), [
+    'iden:max',
+    'lt:<',
+    'iden:a',
+    'comma:,',
+    'iden:b',
+    'gt:>',
+  ]);
+  assert.deepEqual(toks('**bold**'), ['text:**', 'iden:bold', 'text:**']);
+});
+
+test('identifiers cannot start with a digit; digits are numbers', () => {
+  assert.deepEqual(toks('x1'), ['iden:x1']);
+  assert.deepEqual(toks('1x'), ['number:1', 'iden:x']);
+  assert.deepEqual(toks('_x'), ['iden:_x']);
 });
 
 // ---- escapes ----------------------------------------------------------------------------
@@ -77,11 +116,10 @@ test('a trailing backslash has nothing to escape, so it is text', () => {
 // ---- text -------------------------------------------------------------------------------
 
 test('no markdown carries meaning, so every bit of it is literal text', () => {
-  // A star is a token because a type can be one, but it still prints as itself.
-  assert.deepEqual(toks('**b**'), ['star:*', 'star:*', 'iden:b', 'star:*', 'star:*']);
+  assert.deepEqual(toks('**b**'), ['text:**', 'iden:b', 'text:**']);
   assert.deepEqual(toks('- a'), ['text:-', 'iden:a']);
-  assert.deepEqual(toks('> q'), ['text:>', 'iden:q']);
-  assert.deepEqual(toks('1. x'), ['iden:1', 'text:.', 'iden:x']);
+  assert.deepEqual(toks('> q'), ['gt:>', 'iden:q']);
+  assert.deepEqual(toks('1. x'), ['number:1', 'text:.', 'iden:x']);
 });
 
 test('a term needs brackets and an equals, so those three are tokens of their own', () => {
@@ -89,7 +127,6 @@ test('a term needs brackets and an equals, so those three are tokens of their ow
 });
 
 test('braces and semicolons stay ordinary text', () => {
-  // A run of characters that are none of them a sigil or an identifier is one text token.
   assert.deepEqual(toks('{a};-b'), ['text:{', 'iden:a', 'text:};-', 'iden:b']);
 });
 
@@ -105,8 +142,13 @@ test('a comma is structural, because a call separates its arguments with one', (
 });
 
 test('identifiers are letters, digits and underscore, as specified', () => {
-  assert.deepEqual(toks('_a1 2'), ['iden:_a1', 'iden:2']);
-  assert.deepEqual(toks('a+b'), ['iden:a', 'text:+', 'iden:b']);
+  assert.deepEqual(toks('_a1 2'), ['iden:_a1', 'number:2']);
+  assert.deepEqual(toks('a+b'), ['iden:a', 'plus:+', 'iden:b']);
+});
+
+test('numbers keep leading zeros in the raw spelling', () => {
+  assert.deepEqual(toks('01'), ['number:01']);
+  assert.deepEqual(toks('00'), ['number:00']);
 });
 
 // ---- positions --------------------------------------------------------------------------
