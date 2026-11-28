@@ -24,9 +24,12 @@
 import katex from 'katex';
 import type { Derived, Rule } from './check';
 import {
+  formerSpine,
   isArrow,
+  isFormer,
   isKind,
   normalizeLevel,
+  spineArgPath,
   type Level,
   type Param,
   type Path,
@@ -139,6 +142,8 @@ export interface Display {
   known: ReadonlySet<string>;
   /** Names standing for types, which are the ones set in italics. */
   types: ReadonlySet<string>;
+  /** Full arities (params + indices) of inductive type formers (`$I`), so partial apps stay juxtaposition. */
+  arities?: ReadonlyMap<string, number>;
   /** Subterm the current step is acting on; the printer marks it for the reader. */
   focus?: Path;
   /** Mark only the binder head `x:σ` at `focus`, not the whole binder. */
@@ -214,6 +219,11 @@ export function texOfTerm(t: Term, prec = 0, d?: Display, path: Path = []): stri
       break;
     }
     case 'const': {
+      // A type former is a type whatever its levels are: italic, and never called with brackets.
+      if (isFormer(t.name)) {
+        out = `${texOfName(t.name.slice(1), 'italic')}${texOfLevels(t.levels)}`;
+        break;
+      }
       const name = texOfName(t.name, d?.types.has(t.name) ? 'italic' : 'bold');
       const lv = texOfLevels(t.levels);
       // A settled constant of no arguments and no levels is a name, and a name takes no
@@ -224,9 +234,20 @@ export function texOfTerm(t: Term, prec = 0, d?: Display, path: Path = []): stri
           : `${name}${lv}(${t.args.map((a, i) => texOfTerm(a, 0, d, down(i))).join(',\\,')})`;
       break;
     }
-    case 'app':
+    case 'app': {
+      // A former with levels takes its params and indices as a tuple when saturated;
+      // a partial application stays juxtaposition so it matches source syntax.
+      const spine = formerSpine(t);
+      const arity = spine ? d?.arities?.get(spine.head.name) : undefined;
+      if (spine && (arity === undefined || spine.args.length === arity)) {
+        const n = spine.args.length;
+        const args = spine.args.map((a, k) => texOfTerm(a, 0, d, spineArgPath(path, k, n)));
+        out = `${texOfTerm(spine.head)}(${args.join(',\\,')})`;
+        break;
+      }
       out = wrap(`${texOfTerm(t.fn, 2, d, down(0))}\\,${texOfTerm(t.arg, 3, d, down(1))}`, 2);
       break;
+    }
   }
   return mark(out, path, d);
 }
@@ -257,18 +278,34 @@ export const renderHead = (name: string, declared?: Type, levels: string[] = [])
   return inline(texOfName(name, 'bold') + lv + (declared ? ` : ${texOfTerm(declared)}` : ''));
 };
 
+/** The head of an inductive: the type former, optional levels, optional params, and its typing. */
+export const renderInductiveHead = (
+  name: string,
+  typing: Type,
+  levels: string[] = [],
+  params: Param[] = [],
+) => {
+  const lv =
+    levels.length === 0 ? '' : `\\langle ${levels.map((n) => texOfName(n, 'italic')).join(',\\,')}\\rangle`;
+  const ps =
+    params.length === 0
+      ? ''
+      : `\\,(${params.map((p) => texOfParam(p.name, p.type)).join(',\\; ')})`;
+  return inline(`${texOfName(name, 'italic')}${lv}${ps} : ${texOfTerm(typing)}`);
+};
+
 /** Inline maths for a `\name` in prose. */
 export const renderName = (name: string) => inline(texOfSymbol(name));
 
 // -- derivations -----------------------------------------------------------------------------
 
 /** Γ, written out in full, because watching it grow is the point of showing the tree. */
-export const texOfCtx = (ctx: Param[]) =>
-  ctx.map((p) => `${texOfParam(p.name, p.type)}`).join(',\\; ');
+export const texOfCtx = (ctx: Param[], d?: Display) =>
+  ctx.map((p) => `${texOfParam(p.name, p.type, d)}`).join(',\\; ');
 
 /** A name and its type, with the name set in the face its own type gives it. */
-const texOfParam = (name: string, type: Type) =>
-  `${texOfName(name, isKind(type) ? 'italic' : 'plain')}{:}${texOfTerm(type)}`;
+const texOfParam = (name: string, type: Type, d?: Display) =>
+  `${texOfName(name, isKind(type) ? 'italic' : 'plain')}{:}${texOfTerm(type, 0, bareless(d))}`;
 
 /** `Γ ⊢ M : σ`, with the type left off while it is still unknown. */
 export const texOfJudgement = (ctx: Param[], term: Term, d?: Display, type?: Type) =>
@@ -301,13 +338,13 @@ const label = (rule: Rule) => `{\\scriptstyle(\\textit{${RULE[rule]}})}\\;\\;`;
 export function texOfDerived(step: Derived, d: Display): string {
   switch (step.k) {
     case 'ctx':
-      return `${label('var')}${texOfCtx(step.ctx)}`;
+      return `${label('var')}${texOfCtx(step.ctx, d)}`;
     case 'bind':
-      return `${label('var')}${texOfParam(step.param.name, step.param.type)}`;
+      return `${label('var')}${texOfParam(step.param.name, step.param.type, d)}`;
     case 'typed':
-      return `${label(step.rule)}${texOfTerm(step.type)}`;
+      return `${label(step.rule)}${texOfTerm(step.type, 0, bareless(d))}`;
     case 'done':
-      return texOfTerm(step.type);
+      return texOfTerm(step.type, 0, bareless(d));
   }
 }
 

@@ -30,12 +30,15 @@ import { check } from './check';
 import { E, ScrollError } from './errors';
 import { INDENT, splitLines, type Line } from './lines';
 import {
+  elaborateInductive,
   freeVars,
   isKind,
   parseTerm,
   parseTypeAt,
+  piTelescope,
   reachable,
-  type Context,
+  type CtorLine,
+  type Delta,
   type Definition,
   type Param,
   type Type,
@@ -129,15 +132,25 @@ class Parser {
       const below = this.lines[this.i];
       const indented = below && !below.blank && below.spaces > depth;
 
-      // `@Name :` / `@Name<u> :` is a definition, and so is `@Name` owning a body. A bare
-      // `@Name` with neither is only a sentence naming a constant.
-      if (
-        words[0]?.kind === 'const' &&
-        (words[1]?.kind === 'colon' || words[1]?.kind === 'lt' || indented)
-      ) {
-        flush();
-        out.push(this.defn(depth, line, words, indented ? below : undefined, scope));
-        continue;
+      // `$Name :` is an inductive. A bare `$Name` in prose is only a mention.
+      if (words[0]?.kind === 'ind') {
+        const head = this.indHeadShape(words, scope);
+        if (head.typingAt !== undefined || head.hasLevels || head.hasParams || indented) {
+          flush();
+          out.push(this.inductive(depth, line, words, indented ? below : undefined, scope, head));
+          continue;
+        }
+      }
+
+      // `@Name :` / `@Name<u> :` is a definition. A bare `@Name` is only a sentence naming
+      // a constant. An `@Name` with levels or a body but no `: type` is a missing typing.
+      if (words[0]?.kind === 'const') {
+        const head = this.defnHeadShape(words);
+        if (head.typingAt !== undefined || head.hasLevels || indented) {
+          flush();
+          out.push(this.defn(depth, line, words, indented ? below : undefined, scope, head));
+          continue;
+        }
       }
 
       const split = this.termLine(words, scope);
@@ -171,20 +184,41 @@ class Parser {
   }
 
   /**
+   * Where a definition head's levels end and whether a `: type` follows.
+   *
+   * Used both to recognise a definition and to parse it: levels are optional; typing is not.
+   */
+  private defnHeadShape(words: Token[]): {
+    levels: string[];
+    afterLevels: number;
+    typingAt: number | undefined;
+    hasLevels: boolean;
+  } {
+    const { levels, next: afterLevels } = this.defnLevels(words, 1);
+    const typingAt = words[afterLevels]?.kind === 'colon' ? afterLevels : undefined;
+    return { levels, afterLevels, typingAt, hasLevels: levels.length > 0 || words[1]?.kind === 'lt' };
+  }
+
+  /**
    * A definition: the head already tokenised, and a body starting at `below` if it has one.
    *
    * The body is parsed in the scope the head stands in, *without* the constant itself, which
    * is what keeps a definition from being recursive. At most one term line in it is the
    * right-hand side.
    *
-   * What reaches Δ depends on what was written. A declared type and a term line make a
-   * descriptive definition; a declared type and no term line make an axiom; `: Type` declares
-   * a base type; and no declared type at all makes an ill-formed definition that still reads
-   * as prose but is never in scope, so calling it is the same error as calling a name nobody
-   * wrote. A definition whose term does not have the type it declared stays in scope but is
+   * Typing is required on the head. A declared type and a term line make a descriptive
+   * definition; a declared type and no term line make an axiom; `: Type<0>` declares a base
+   * type. A definition whose term does not have the type it declared stays in scope but is
    * marked faulty, since a call to it has gone wrong in a way worth saying out loud.
    */
-  private defn(depth: number, head: Line, words: Token[], below: Line | undefined, scope: Scope): Block {
+  private defn(
+    depth: number,
+    head: Line,
+    words: Token[],
+    below: Line | undefined,
+    scope: Scope,
+    shape?: ReturnType<Parser['defnHeadShape']>,
+  ): Block {
     const name = words[0].value;
     // Prop, Type and Sort are reserved sort keywords; nothing may reuse those spellings.
     if (isSortName(name)) {
@@ -197,7 +231,17 @@ class Parser {
         'Choose another name, or use the sort as Prop / Type<ℓ> / Sort<ℓ> in a type',
       );
     }
-    const { levels, next: afterLevels } = this.defnLevels(words, 1);
+    const { levels, afterLevels, typingAt } = shape ?? this.defnHeadShape(words);
+    if (typingAt === undefined) {
+      throw new ScrollError(
+        E.BAD_DEFINITION,
+        `"@${name}" needs a type on its head`,
+        head.no,
+        columnOf(words[0]),
+        words[0].end + 1,
+        'Write it as "@Name : Type<0>", or "@Name<u> : …" with universe parameters',
+      );
+    }
     const children = below ? this.body(depth, below, scope) : [];
 
     const terms = children.filter((b): b is Extract<Block, { kind: 'term' }> => b.kind === 'term');
@@ -216,28 +260,27 @@ class Parser {
     // opened. A descriptive definition already takes its params from its term line and
     // declares the type of its body rather than of itself, so the head was already about
     // what is written below it; this is the same dependency, carried one step further.
-    const colon = words[afterLevels];
-    const declared =
-      colon?.kind === 'colon' ? this.declaredType(words, afterLevels, scope, line) : undefined;
+    const declared = this.declaredType(words, typingAt, scope, line);
 
-    if (declared) {
-      // The definition declares the type of its body, so the line's term is checked against
-      // it rather than against a signature built from the params. One level is like another:
-      // `@Nat : Type<0>` with no term line is a type, and `@List : Type<0> -> Type<0>` with
-      // one is an operator, checked the way a term definition is.
-      if (line) line.expect = declared;
-      // Checked here, before the name is in scope, because what it decides is whether
-      // anything after this may call the name at all. The block renders its own reason; this
-      // is only the flag that stops the constant being spent elsewhere.
-      const faulty = line && !check(line.params, line.term, line.delta, declared).ok;
-      scope.set(name, {
-        type: declared,
-        params: line?.params ?? [],
-        levels,
-        body: line?.term,
-        faulty: faulty ? true : undefined,
-      });
+    // The definition declares the type of its body, so the line's term is checked against
+    // it rather than against a signature built from the params. One level is like another:
+    // `@Nat : Type<0>` with no term line is a type, and `@List : Type<0> -> Type<0>` with
+    // one is an operator, checked the way a term definition is.
+    if (line) {
+      line.expect = declared;
+      reachable(declared, scope, line.delta);
     }
+    // Checked here, before the name is in scope, because what it decides is whether
+    // anything after this may call the name at all. The block renders its own reason; this
+    // is only the flag that stops the constant being spent elsewhere.
+    const faulty = line && !check(line.params, line.term, line.delta, declared).ok;
+    scope.set(name, {
+      type: declared,
+      params: line?.params ?? [],
+      levels,
+      body: line?.term,
+      faulty: faulty ? true : undefined,
+    });
 
     return {
       kind: 'defn',
@@ -247,6 +290,291 @@ class Parser {
       params: line?.params ?? [],
       children,
       body: line?.term,
+      line: head.no,
+      endLine: below ? this.end : head.no,
+    };
+  }
+
+  /**
+   * Where an inductive head's levels / params end and whether a `: typing` follows.
+   *
+   * `$Nat : Type<0>`, `$List (A : Type<0>) : Type<0>`, `$Eq<u> (A : Sort<u>) (a : A) : A -> Prop`.
+   * Parameters are one or more parenthesised groups; the typing after the colon is the
+   * indices as a Π telescope, ending in the family's sort.
+   */
+  private indHeadShape(words: Token[], scope: Scope): {
+    levels: string[];
+    afterLevels: number;
+    params: Param[];
+    /** The scope with the params in it, which is what the typing and the body are read in. */
+    local: Scope;
+    /** The params that stand for types, with their kinds. */
+    types: Map<string, Type>;
+    afterParams: number;
+    typingAt: number | undefined;
+    hasLevels: boolean;
+    hasParams: boolean;
+  } {
+    const { levels, next: afterLevels } = this.defnLevels(words, 1);
+    const { params, local, types, next: afterParams } = this.indParams(words, afterLevels, scope);
+    const typingAt = words[afterParams]?.kind === 'colon' ? afterParams : undefined;
+    return {
+      levels,
+      afterLevels,
+      params,
+      local,
+      types,
+      afterParams,
+      typingAt,
+      hasLevels: levels.length > 0 || words[1]?.kind === 'lt',
+      hasParams: params.length > 0 || words[afterLevels]?.kind === 'open',
+    };
+  }
+
+  /**
+   * Optional `(x : T, …)` parameter groups on an inductive head, as many as are written.
+   *
+   * Each type is read in the enclosing scope with the params before it added, so a later
+   * param may mention an earlier one, as `(a : A)` does after `(A : Sort<u>)`.
+   */
+  private indParams(
+    words: Token[],
+    start: number,
+    scope: Scope,
+  ): { params: Param[]; local: Scope; types: Map<string, Type>; next: number } {
+    const params: Param[] = [];
+    const types = new Map<string, Type>();
+    const local: Scope = new Map(scope);
+    let i = start;
+    while (words[i]?.kind === 'open') i = this.indParamGroup(words, i, params, local, types);
+    return { params, local, types, next: i };
+  }
+
+  /** One `(x : T, …)` group of an inductive head, the index past its `)`. */
+  private indParamGroup(
+    words: Token[],
+    start: number,
+    params: Param[],
+    local: Scope,
+    types: Map<string, Type>,
+  ): number {
+    const open = words[start];
+    let i = start + 1;
+    if (words[i]?.kind === 'close') {
+      throw new ScrollError(
+        E.BAD_DEFINITION,
+        'Empty parameter brackets on an inductive',
+        open.line,
+        columnOf(open),
+        open.end + 1,
+        'Write parameters as "$List (A : Type<0>) : Type<0>", or omit the brackets',
+      );
+    }
+    for (;;) {
+      const name = words[i];
+      const colon = words[i + 1];
+      if (name?.kind !== 'iden' || colon?.kind !== 'colon') {
+        throw new ScrollError(
+          E.BAD_DEFINITION,
+          'An inductive parameter is a name and the type written for it',
+          (name ?? colon ?? open).line,
+          columnOf(name ?? colon ?? open),
+          (name ?? colon ?? open).end + 1,
+          'Write them as "$List (A : Type<0>) : Type<0>"',
+        );
+      }
+      const { type, next } = parseTypeAt(words, i + 2, colon, local, types);
+      if (params.some((p) => p.name === name.value)) {
+        throw new ScrollError(
+          E.DUPLICATE_PARAM,
+          `"${name.value}" is given as a parameter twice`,
+          name.line,
+          columnOf(name),
+          name.end + 1,
+        );
+      }
+      params.push({ name: name.value, type });
+      if (isKind(type)) types.set(name.value, type);
+      local.set(name.value, { type, params: [], levels: [] });
+      i = next;
+      if (words[i]?.kind === 'comma') {
+        i++;
+        continue;
+      }
+      if (words[i]?.kind !== 'close') {
+        throw new ScrollError(
+          E.BAD_DEFINITION,
+          'An opening "(" with no closing ")" on the inductive head',
+          open.line,
+          columnOf(open),
+          open.end + 1,
+        );
+      }
+      return i + 1;
+    }
+  }
+
+  /**
+   * `$Name … : sort` with constructors in the body.
+   *
+   * Registers a provisional type former so constructor types may mention the family, then
+   * elaborates constructors and the recursor `@Name` into Δ.
+   */
+  private inductive(
+    depth: number,
+    head: Line,
+    words: Token[],
+    below: Line | undefined,
+    scope: Scope,
+    shape?: ReturnType<Parser['indHeadShape']>,
+  ): Block {
+    const name = words[0].value;
+    if (isSortName(name)) {
+      throw new ScrollError(
+        E.RESERVED_NAME,
+        `"$${name}" is a predefined sort, so it cannot be defined`,
+        head.no,
+        columnOf(words[0]),
+        words[0].end + 1,
+        'Choose another name, or use the sort as Prop / Type<ℓ> / Sort<ℓ> in a type',
+      );
+    }
+    const { levels, params, local, types, typingAt } = shape ?? this.indHeadShape(words, scope);
+    if (typingAt === undefined) {
+      throw new ScrollError(
+        E.BAD_DEFINITION,
+        `"$${name}" needs a sort on its head`,
+        head.no,
+        columnOf(words[0]),
+        words[0].end + 1,
+        'Write it as "$Nat : Type<0>", "$List (A : Type<0>) : Type<0>", or with indices "$Vec<u> (A : Type<u>) : $Nat -> Type<u>"',
+      );
+    }
+
+    // The typing is everything after the `:`: the indices, then the sort they land in. It is
+    // read with the params in scope, since an index type may mention one.
+    const colon = words[typingAt];
+    const { type: typing, next: typingNext } = parseTypeAt(words, typingAt + 1, colon, local, types);
+    const rest = words[typingNext];
+    if (rest) {
+      throw new ScrollError(
+        E.BAD_DEFINITION,
+        `"${rest.value}" after the typing of "$${name}", where the head ends`,
+        rest.line,
+        columnOf(rest),
+        rest.end + 1,
+        'An inductive head is the name, optional levels and parameters, and its indices and sort',
+      );
+    }
+    const typingCheck = check(params, typing, reachable(typing, scope), 'type');
+    if (!typingCheck.ok) {
+      const at = words[typingAt + 1] ?? colon;
+      throw new ScrollError(
+        E.BAD_TYPE,
+        `the typing of "$${name}" is not a type: ${typingCheck.fault.message}`,
+        at.line,
+        columnOf(at),
+        (words[typingNext - 1] ?? at).end + 1,
+        'Write a universe, as in "Type<0>" or "Sort<u>", with any indices in front of it as arrows',
+      );
+    }
+
+    // The former goes in first, so the constructor lines can write `$Vec<u>(A, n)` / `Nat`.
+    scope.set(`$${name}`, { type: piTelescope(params, typing), params: [], levels: [...levels] });
+
+    // Constructor types are read with the params in scope as constants of their types.
+    const bodyScope: Scope = new Map(scope);
+    for (const p of params) bodyScope.set(p.name, { type: p.type, params: [], levels: [] });
+
+    const children = below ? this.body(depth, below, bodyScope) : [];
+
+    // Collect `@Name.ctor : type` axioms from the body (direct children only).
+    const ctors: CtorLine[] = [];
+    for (const b of children) {
+      if (b.kind !== 'defn') continue;
+      if (b.body !== undefined || b.params.length > 0) {
+        throw new ScrollError(
+          E.BAD_DEFINITION,
+          `"@${b.name}" is a constructor, so it cannot have a term line`,
+          b.line,
+          1,
+          2,
+          'Write only the typing, as in "@Nat.zero : $Nat"',
+        );
+      }
+      if (b.levels.length > 0) {
+        throw new ScrollError(
+          E.BAD_DEFINITION,
+          `Constructors share the inductive's universe levels; "@${b.name}" must not declare its own`,
+          b.line,
+          1,
+          2,
+        );
+      }
+      const prefix = `${name}.`;
+      if (!b.name.startsWith(prefix) || b.name.length <= prefix.length || b.name.includes('.', prefix.length)) {
+        throw new ScrollError(
+          E.BAD_DEFINITION,
+          `"@${b.name}" is not a constructor of "$${name}"`,
+          b.line,
+          1,
+          2,
+          `Spell it as "@${name}.ctorName : …"`,
+        );
+      }
+      if (ctors.some((c) => c.name === b.name)) {
+        throw new ScrollError(
+          E.BAD_DEFINITION,
+          `"@${b.name}" is declared twice`,
+          b.line,
+          1,
+          2,
+          'Give each constructor its own name',
+        );
+      }
+      ctors.push({ name: b.name, type: b.declared, line: b.line });
+    }
+
+    if (ctors.length === 0) {
+      throw new ScrollError(
+        E.BAD_DEFINITION,
+        `"$${name}" has no constructors`,
+        head.no,
+        columnOf(words[0]),
+        words[0].end + 1,
+        `Add at least one, as in "@${name}.zero : $${name}"`,
+      );
+    }
+
+    // What the body defined stayed in the body's own copy of the scope, so the constructors
+    // as the elaborator built them are what goes in, next to the former and the recursor.
+    const elaborated = elaborateInductive({
+      name,
+      levels,
+      params,
+      typing,
+      ctors,
+      line: head.no,
+      sortOf: (ctx, type) => {
+        const r = check(ctx, type, reachable(type, bodyScope), 'type');
+        return r.ok && r.deriv.type.t === 'sort' ? r.deriv.type.level : undefined;
+      },
+    });
+    scope.set(`$${name}`, elaborated.former);
+    for (const c of elaborated.ctors) scope.set(c.name, c.def);
+    scope.set(name, elaborated.recursor);
+
+    return {
+      kind: 'inductive',
+      name,
+      levels,
+      params,
+      typing,
+      indices: elaborated.indices,
+      sort: { t: 'sort', level: elaborated.sort },
+      ctors: ctors.map(({ name: n, type }) => ({ name: n, type })),
+      recursor: elaborated.recursor,
+      children,
       line: head.no,
       endLine: below ? this.end : head.no,
     };
@@ -381,9 +709,14 @@ class Parser {
    * params after it and for the term, so `X : Type<0>, x : X = x` reads left to right like
    * everything else.
    */
-  private params(words: Token[], scope: Scope): { params: Param[]; types: Map<string, Type>; at: number } {
+  private params(
+    words: Token[],
+    scope: Scope,
+  ): { params: Param[]; types: Map<string, Type>; terms: Set<string>; at: number } {
     const params: Param[] = [];
     const types = new Map<string, Type>();
+    // The params over terms, which a later param's type may be indexed by (`xs : $Vec<0>(Nat, n)`).
+    const terms = new Set<string>();
     let i = 0;
     for (;;) {
       const name = words[i];
@@ -398,7 +731,7 @@ class Parser {
           'Write them as "f : Nat -> Nat, x : Nat = f x"',
         );
       }
-      const { type, next } = parseTypeAt(words, i + 2, colon, scope, types);
+      const { type, next } = parseTypeAt(words, i + 2, colon, scope, types, terms);
       if (params.some((p) => p.name === name.value)) {
         throw new ScrollError(
           E.DUPLICATE_PARAM,
@@ -410,6 +743,7 @@ class Parser {
       }
       params.push({ name: name.value, type });
       if (isKind(type)) types.set(name.value, type);
+      else terms.add(name.value);
       i = next;
       if (words[i]?.kind === 'comma') {
         i++;
@@ -425,7 +759,7 @@ class Parser {
           'Write them as "f : Nat -> Nat, x : Nat = f x"',
         );
       }
-      return { params, types, at: i };
+      return { params, types, terms, at: i };
     }
   }
 
@@ -433,7 +767,7 @@ class Parser {
   private term(words: Token[], at: number, scope: Scope, no: number): Block {
     const read = at === 0 ? undefined : this.params(words, scope);
     const params = read?.params ?? [];
-    const term = parseTerm(words.slice(at + 1), words[at], scope, read?.types);
+    const term = parseTerm(words.slice(at + 1), words[at], scope, read?.types, read?.terms);
 
     // Nothing is inferred, so a free variable with no param to type it has no type at all.
     // A declared type is written as a bare name too, and that name is not free: the
@@ -450,12 +784,17 @@ class Parser {
       );
     }
 
+    // What the params' types reach is needed too: converting against one may unfold or ι-reduce.
+    const delta: Delta = {};
+    for (const p of params) reachable(p.type, scope, delta);
+    reachable(term, scope, delta);
+
     return {
       kind: 'term',
       term,
       params,
       types: read?.types ?? new Map(),
-      delta: reachable(term, scope),
+      delta,
       line: no,
       endLine: no,
     };
@@ -475,12 +814,16 @@ class Parser {
     if (!above || above.spaces !== depth) return;
     const words = tokenize(above.text, above.no, above.spaces);
     const shaped =
-      words[0]?.kind === 'const' &&
-      (words.length === 1 || words[1].kind === 'colon' || words[1].kind === 'lt');
+      (words[0]?.kind === 'const' || words[0]?.kind === 'ind') &&
+      (words.length === 1 ||
+        words[1].kind === 'colon' ||
+        words[1].kind === 'lt' ||
+        words[1].kind === 'open');
     if (!shaped) return;
+    const sigil = words[0].kind === 'ind' ? '$' : '@';
     throw new ScrollError(
       E.BAD_DEFINITION,
-      `A blank line between "@${words[0].value}" and the body below it, which leaves the definition with nothing in it`,
+      `A blank line between "${sigil}${words[0].value}" and the body below it, which leaves the definition with nothing in it`,
       quote.no - 1,
       1,
       2,

@@ -8,12 +8,26 @@ const toks = (line: string) => tokenize(line, 1).map((t) => `${t.kind}:${t.value
 // ---- sigils -----------------------------------------------------------------------------
 
 test('each sigil needs an identifier directly after it', () => {
-  assert.deepEqual(toks('@Con #under \\n &X'), [
+  assert.deepEqual(toks('@Con #under \\n &X $Nat'), [
     'const:Con',
     'underline:under',
     'lambda:n',
     'all:X',
+    'ind:Nat',
   ]);
+});
+
+test('a dotted member folds into the constant name with no space before the dot', () => {
+  assert.deepEqual(toks('@Nat.zero'), ['const:Nat.zero']);
+  assert.deepEqual(toks('@Nat.succ()'), ['const:Nat.succ', 'open:(', 'close:)']);
+  // A space breaks the fold: `@Nat` then text `.` then `zero`.
+  assert.deepEqual(toks('@Nat .zero'), ['const:Nat', 'text:.', 'iden:zero']);
+  // One member at most: a second dot is text.
+  assert.deepEqual(toks('@A.b.c'), ['const:A.b', 'text:.', 'iden:c']);
+});
+
+test('dollar escapes like other non-identifier characters', () => {
+  assert.deepEqual(toks('\\$Nat'), ['text:$', 'iden:Nat']);
 });
 
 test('an ampersand is a sigil, and a lone one is plain text like any other', () => {

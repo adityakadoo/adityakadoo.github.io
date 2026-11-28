@@ -31,9 +31,11 @@ import { check, trace } from './check';
 import {
   htmlCode,
   htmlRaw,
+  showCode,
   showCodeDerived,
   showCodeHead,
   showCodeJudgement,
+  showRaw,
   showRawDerived,
   showRawHead,
   showRawJudgement,
@@ -41,6 +43,7 @@ import {
 import {
   renderDerived,
   renderHead,
+  renderInductiveHead,
   renderJudgement,
   renderName,
   renderTerm,
@@ -71,6 +74,10 @@ function word(t: Token): string {
     case 'const': {
       const name = escapeHtml(t.value);
       return sigilViews(`<strong>@${name}</strong>`, `<strong>${name}</strong>`, `<strong>${name}</strong>`);
+    }
+    case 'ind': {
+      const name = escapeHtml(t.value);
+      return sigilViews(`<em>$${name}</em>`, `<em>${name}</em>`, `<em>${name}</em>`);
     }
     case 'underline': {
       const name = escapeHtml(t.value);
@@ -186,10 +193,11 @@ export function renderHtml(doc: Document): Rendered {
           bare: l.bare,
           known: l.known,
           types: l.types,
+          arities: l.arities,
           focus: l.focus,
           focusAnn: l.focusAnn,
         };
-        const plain: Display = { bare: l.bare, known: l.known, types: l.types };
+        const plain: Display = { bare: l.bare, known: l.known, types: l.types, arities: l.arities };
         math.push(
           line(l.term ? renderTerm(l.term, d) : '', l.step ? renderDerived(l.step, plain) : ''),
         );
@@ -256,6 +264,28 @@ export function renderHtml(doc: Document): Rendered {
             : '') +
           `</div>`
         );
+      case 'inductive': {
+        // Show the head as `$Name<ℓ> (params) : indices -> sort`; constructors render as defns.
+        const lv = b.levels.length === 0 ? '' : `<${b.levels.join(', ')}>`;
+        const ps = (show: (t: Type) => string) =>
+          b.params.length === 0
+            ? ''
+            : ` (${b.params.map((p) => `${p.name} : ${show(p.type)}`).join(', ')})`;
+        const raw = `$${b.name}${lv}${ps((t) => showRaw(t))} : ${showRaw(b.typing)}`;
+        const code = `${b.name}${lv}${ps((t) => showCode(t))} : ${showCode(b.typing)}`;
+        return (
+          `<div class="definition inductive">\n` +
+          `<div class="term-views definition-heads">\n` +
+          `<p class="term-view term-view-raw definition-head definition-head-plain"><code>${escapeHtml(raw)}</code></p>\n` +
+          `<p class="term-view term-view-code definition-head definition-head-plain"><code>${escapeHtml(code)}</code></p>\n` +
+          `<p class="term-view term-view-math definition-head">${renderInductiveHead(b.name, b.typing, b.levels, b.params)}</p>\n` +
+          `</div>\n` +
+          (b.children.length > 0
+            ? `<blockquote class="definition-body">\n${blocks(b.children, depth)}\n</blockquote>\n`
+            : '') +
+          `</div>`
+        );
+      }
       case 'heading': {
         const text = plain(b.words);
         const slug = slugger.slug(text);

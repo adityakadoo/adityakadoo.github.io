@@ -1,17 +1,22 @@
 /**
  * The lexer: one line of text in, a flat list of tokens out.
  *
- * Four sigils carry meaning inside a line, and nothing else does:
+ * Five sigils carry meaning inside a line, and nothing else does:
  *
  *   @name   const       a constant; in a term it is called, in prose it is set bold
+ *   $name   ind         an inductive type former; in a type it names the family
  *   #name   underline   underlined
  *   \name   lambda      a binder in a term; in prose, maths / code / raw with the `\`
  *   &name   all         a binder in a type; in prose, a translucent red highlight
  *
  * A sigil is only a sigil when an identifier follows it immediately, so `# hash` and a lone
  * `@` are plain text and a sentence can end in a colon. `\` followed by anything that cannot
- * start an identifier escapes it, so `\@`, `\:`, `\#`, `\(` and `\\` are those characters
+ * start an identifier escapes it, so `\@`, `\$`, `\:`, `\#`, `\(` and `\\` are those characters
  * literally.
+ *
+ * After `@Name`, a dotted member with no space (`.ctor`) is folded into the constant name, so
+ * `@Nat.zero` is one token whose value is `Nat.zero`. That keeps constructors distinct from
+ * the recursor `@Nat` without a separate `.rec` spelling.
  *
  * Identifiers are `[_A-Za-z][_A-Za-z0-9]*`. A run of digits is a **number**. The reserved
  * sort keywords `Prop`, `Type`, and `Sort` are recognised as `sort` tokens rather than names.
@@ -26,6 +31,7 @@
 
 export type TokenKind =
   | 'const'
+  | 'ind'
   | 'underline'
   | 'lambda'
   | 'all'
@@ -42,7 +48,6 @@ export type TokenKind =
   | 'lt'
   | 'gt'
   | 'plus';
-
 export interface Token {
   kind: TokenKind;
   /** Exactly as written, sigil or backslash included. */
@@ -65,6 +70,7 @@ const IDEN_CONT = /[_A-Za-z0-9]/;
 
 const SIGIL: Record<string, TokenKind> = {
   '@': 'const',
+  '$': 'ind',
   '#': 'underline',
   '\\': 'lambda',
   '&': 'all',
@@ -136,6 +142,19 @@ export function tokenize(text: string, line: number, from = 0): Token[] {
       if (q < text.length && IDEN_START.test(text[q])) {
         q++;
         while (q < text.length && IDEN_CONT.test(text[q])) q++;
+        // `@Nat.zero` folds the dotted member into the constant name; no space before `.`,
+        // and one member at most, so `@a.b.c` is `@a.b` and then text.
+        if (sigil === 'const') {
+          if (
+            q < text.length &&
+            text[q] === '.' &&
+            q + 1 < text.length &&
+            IDEN_START.test(text[q + 1])
+          ) {
+            q++;
+            while (q < text.length && IDEN_CONT.test(text[q])) q++;
+          }
+        }
         push(sigil, start, q, text.slice(start + 1, q));
         p = q;
         continue;

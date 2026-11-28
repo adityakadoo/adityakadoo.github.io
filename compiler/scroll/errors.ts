@@ -86,4 +86,10 @@ export const E = {
   MISSING_TYPE: 'S040',
   /** A definition whose name is a predefined sort (`Prop`, `Type`, or `Sort`). */
   RESERVED_NAME: 'S041',
+  /** A constructor whose type does not end in its family at the family's levels and params. */
+  BAD_CTOR_RESULT: 'S042',
+  /** The family occurring in a constructor other than as a whole, direct recursive field. */
+  BAD_RECURSIVE_OCCURRENCE: 'S043',
+  /** A constructor field living in a universe above the family's own. */
+  CTOR_UNIVERSE: 'S044',
 } as const;

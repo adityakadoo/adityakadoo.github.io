@@ -48,7 +48,7 @@ Sigils
     Symbols in prose
       There is a third rule, and it is the reason the \\ sigil exists: a name written \\like_this in prose, whose base is a command LaTeX knows, is set as the symbol that command stands for. So \lambda_1 is \lambda_1 and \epsilon is \epsilon.
 
-      That rule applies in prose and nowhere else. A name inside a term or a type is a name somebody declared or bound, and it comes back spelt the way it was written — which is why the constant @succ below is the word succ and not the ≻ that \\succ would give in a sentence. Asking for a symbol and using a name are two different things, and the sigil is what tells them apart.
+      That rule applies in prose and nowhere else. A name inside a term or a type is a name somebody declared or bound, and it comes back spelt the way it was written — which is why the constant @Nat.succ below is the word succ and not the ≻ that \\succ would give in a sentence. Asking for a symbol and using a name are two different things, and the sigil is what tells them apart.
 
 Structure comes from indentation
   A body is whatever is indented two spaces below a line, starting on the very next line.
@@ -92,27 +92,27 @@ Structure comes from indentation
 Types and terms
   Nothing anywhere is inferred. Every binder, every free variable and every constant carries the type written for it, which is why a term line below begins by giving its free variables types.
 
-  A type is a declared name, an arrow between two types, a \& over one of either, or a universe (Prop, Type\<ℓ\>, or Sort\<ℓ\>). A declaration at Type\<0\> declares a type and nothing else, which is where every type on this page starts.
+  A type is a declared name, an arrow between two types, a \& over one of either, or a universe (Prop, Type\<ℓ\>, or Sort\<ℓ\>). An inductive \$Name declares three kinds of constant: the type former \$Name, its constructors @Name.ctor, and the recursor @Name. A family with no universe levels may write its former bare, as Nat.
 
-  @Nat : Type<0>
-    The natural numbers, declared and left at that. Nothing in the language says what one is; a base type is a name, and that is all a type needs to be.
+  $Nat : Type<0>
+    The natural numbers, as a non-indexed inductive. Bare Nat is the type; @Nat is the recursor; @Nat.zero and @Nat.succ are the constructors.
 
-  @zero : Nat
+    @Nat.zero : $Nat
 
-  @succ : Nat -> Nat
-    One more than its argument.
+    @Nat.succ : $Nat -> $Nat
+      One more than its argument.
 
   @two : Nat
     Two, which is one more than one more than none.
 
-    = @succ() (@succ() @zero())
+    = @Nat.succ() (@Nat.succ() @Nat.zero())
 
   @twice : Nat
     A function applied to an argument, and then to that.
 
     f : Nat -> Nat, x : Nat = f (f x)
 
-  Everything below is written with those five in scope, which is the scope rule at work: a definition is visible to what follows it and to everything nested inside that. Had they been declared inside one of the sections below, the others could not have used them.
+  Everything below is written with those in scope, which is the scope rule at work: a definition is visible to what follows it and to everything nested inside that. Had they been declared inside one of the sections below, the others could not have used them.
 
   Reading a type
     Arrows group to the right, so \Nat -> \Nat -> \Nat is a function taking a \Nat and giving back another function. Brackets group and do nothing else, so \(\Nat -> \Nat) -> \Nat is the other reading: a function whose own argument is a function.
@@ -126,9 +126,9 @@ Types and terms
 
     A descriptive definition says what the constant is. Its body holds the prose describing it and exactly one term line, and that term line is the right-hand side. @two and @twice above are both descriptive.
 
-    An axiomatic definition says only the type. There is no term line, so nothing says what the constant is and it never unfolds, which is the point of declaring one. @zero and @succ are both axioms.
+    An axiomatic definition says only the type. There is no term line, so nothing says what the constant is and it never unfolds, which is the point of declaring one. Constructors of an inductive are axioms of that shape: @Nat.zero and @Nat.succ never unfold, while @Nat reduces by ι.
 
-    A declaration at Type<0> is the third kind, and it declares a type rather than a term, as @Nat does.
+    An inductive $Name is the fourth kind: it declares a type former, constructors, and a recursor. Bare Nat is the type; @Nat is the recursor — there is no .rec.
 
     Params and arity
       A descriptive definition takes its params from its term line rather than from its head, and the type in its head is the type of the body rather than of the constant as a function. So @twice, whose term line is
@@ -137,18 +137,18 @@ Types and terms
 
       is called with two arguments and has type \Nat rather than \(\Nat -> \Nat) -> \Nat -> \Nat.
 
-      = @twice(@succ(), @zero())
+      = @twice(@Nat.succ(), @Nat.zero())
 
-      An axiom has no term line and therefore no params, so it is always called with none, and its arrows are what apply it. That is why @succ is written @succ() and then given its argument by juxtaposition.
+      A nullary axiom has no term line and therefore no params, so it is always called with none, and its arrows are what apply it. That is why @Nat.succ is written @Nat.succ() and then given its argument by juxtaposition.
 
-      = @succ() @two()
+      = @Nat.succ() @two()
 
     What is in scope
       A definition is visible to everything after it in the scope it was written in, and to everything nested inside that. It is not visible before itself, which is what rules recursion out, and what a body defines stays in that body.
 
       Calling a name that nothing in scope defines is an error, and so is giving a call the wrong number of arguments. Both are errors only in a term line; prose may mention @Anything at all, because prose only ever mentions it.
 
-      A definition with no type written on it is ill-formed. It still reads, but there is nothing to check a call against, so the name never enters scope.
+      A definition head must carry a type. A bare @Name in prose is only a mention; @Name with a body or levels but no \: type is an error.
 
   Terms
     A term line is the types of its free variables, then a \=, then a term of the simply typed lambda calculus.
@@ -166,7 +166,7 @@ Types and terms
     Typing and reduction
       A term block is worked out when the page is built, and nothing in it moves afterwards. It is two columns: the term on the left, and on the right the step about to be applied to it.
 
-      = \x : Nat @twice(@succ(), x)
+      = \x : Nat @twice(@Nat.succ(), x)
 
       The two columns are a pair. Each line's term is the term before that line's reason is applied, so a line reads across as "from this, apply that"; the next left is what applying it produced. The subterm the reason concerns is marked on the left, so the eye can track which piece each rule is about. Nothing repeats the context and nothing repeats a type, because everything is said once.
 
@@ -186,21 +186,21 @@ Types and terms
 
       A term with free variables opens with the context its params declared. That is the only place the context is written out in full. A closed term opens with nothing, just itself as it was written.
 
-      = @twice(@succ(), @zero())
+      = @twice(@Nat.succ(), @Nat.zero())
 
       The reduction can be worked out in advance because it is bound to finish — in the simply typed calculus there is no way left to write one that runs forever, which is exactly what types bought.
 
-      = @twice(@succ(), @succ())
+      = @twice(@Nat.succ(), @Nat.succ())
 
       A term that does not type is not reduced at all. There is no derivation to show for one either, since a step resting on a subterm with no type proves nothing, so the block falls back to the goal it set out to prove, written out in full, and the reason it could not. A type error is the one thing that is not a compile error: it leaves a perfectly good note, and a note is written before it is correct, so it is reported in the block rather than in place of the page.
 
       An argument of the wrong type:
 
-      = @succ() @succ()
+      = @Nat.succ() @Nat.succ()
 
       Applying something that is not a function:
 
-      = @zero() @zero()
+      = @Nat.zero() @Nat.zero()
 
       A type standing where a term belongs:
 
@@ -213,7 +213,7 @@ Types and terms
 
         x : Nat = \y : Nat x
 
-      = @broken(@zero())
+      = @broken(@Nat.zero())
 
   The second order
     A binder annotated with a universe abstracts over a type rather than over a term, and what it takes is written where an argument is written. Universe polymorphism is explicit: level parameters on the definition, and levels written at every call. Nat : Type\<0\> is Sort\<1\>, so the identity at Nat is called at level 1.
@@ -223,11 +223,11 @@ Types and terms
 
       = \X : Sort<u> \x : X x
 
-    = @id<1>() Nat @zero()
+    = @id<1>() Nat @Nat.zero()
 
     Handing a term where a type was wanted is the same kind of mistake one level up:
 
-    = @id<1>() @zero() @zero()
+    = @id<1>() @Nat.zero() @Nat.zero()
 
     The type of that binder is a \Pi, written with the \& the arrow is written with, which is why the two live under one mark: a type abstraction is an abstraction, and an instantiation is an application. The four rules are still four, and the derivation reads exactly as it did before — the only new thing in it is a type standing where a term stands.
 
@@ -255,7 +255,7 @@ Types and terms
 
       X : Type<0>, Y : Type<0>, f : X -> Y, x : X = f x
 
-    = @ap(Nat, Nat, @succ(), @zero())
+    = @ap(Nat, Nat, @Nat.succ(), @Nat.zero())
 
     A type can stand inside a term but cannot be the whole of one. A universe is its sort, a term line is for terms, and a line whose term comes out at a universe is reported like any other type error.
 
@@ -274,25 +274,48 @@ Types and terms
     @one : Nat
       Zero, under a type that only looks different.
 
-      = (\X : Type<0> \x : X x) (List Nat) @zero()
+      = (\X : Type<0> \x : X x) (List Nat) @Nat.zero()
 
-    The last edge is a type depending on a term. Nat -> Type<0> is a kind, and a binder over a number may occur in a type that follows it.
+  Types depending on terms
+    The last edge is a type depending on a term. An inductive family is parameterised by types and indexed by terms: after the colon of its head come the indices, as arrows, and then the universe it lands in. \$Vec below takes a universe level u, a parameter A for the elements, and a \Nat index for the length.
 
-    @Vec : Nat -> Type<0>
-      A type from a number, as Nat again — enough to show the dependency.
+    $Vec<u> (A : Type<u>) : $Nat -> Type<u>
+      Lists that know their length. Each constructor says which length it builds, and the recursor @Vec has to be told the length of what it takes apart.
 
-      = \n : Nat Nat
+      @Vec.nil : $Vec<u>(A, @Nat.zero())
 
-    = \n : Nat \x : Vec n x
+      @Vec.cons : A -> &n : $Nat $Vec<u>(A, n) -> $Vec<u>(A, @Nat.succ() n)
+        An element, a length, and a vector of that length make a vector one longer.
 
-    Applying that function puts the argument into the codomain, so the type of the body after @zero() is Vec @zero() -> Vec @zero(). Conversion still identifies indices that reduce to the same term, which is why a declaration at Vec @zero() accepts a body written at Vec ((\k : Nat k) @zero()).
+    A family with universe levels is always written with its sigil and its levels, and its params and indices go in the brackets: Nat : Type\<0\>, so vectors of numbers are \$Vec\<0\>(Nat, n). There is no level inference, and no bare Vec.
 
-    @idV : &n : Nat Vec n -> Vec n
-      The identity, at every length.
+    = @Vec.cons<0>() Nat @Nat.zero() @Nat.zero() (@Vec.nil<0>() Nat)
 
-      = \n : Nat \x : Vec n x
+    The index is checked like any other argument, so a vector of length zero is not one of length one:
 
-    = @idV() @zero() @zero()
+    = @Vec.cons<0>() Nat @Nat.zero() (@Nat.succ() @Nat.zero()) (@Vec.nil<0>() Nat)
+
+    A param of a term line may be indexed by one before it, which is how a length gets a name. Applying a dependent function puts the argument into the codomain, so the type of what follows depends on the number given.
+
+    = \n : Nat \xs : $Vec<0>(Nat, n) xs
+
+    The recursor takes the params, a motive over every length and every vector of it, one method per constructor, then the length and the vector. The motive here ignores both and returns \Nat, so this is the length again, computed rather than read off the type; by ι each @Vec.cons becomes a @Nat.succ, with the recursor called again at the shorter length.
+
+    = @Vec<0, 1>(Nat, \n : Nat \xs : $Vec<0>(Nat, n) Nat, @Nat.zero(), \a : Nat \n : Nat \xs : $Vec<0>(Nat, n) \ih : Nat @Nat.succ() ih, @Nat.succ() @Nat.zero(), @Vec.cons<0>() Nat @Nat.zero() @Nat.zero() (@Vec.nil<0>() Nat))
+
+  Propositions as an inductive
+    A family may land in Prop. Equality is the proposition with exactly one way to prove it, that a thing equals itself, and its index is the other side of the equation.
+
+    $Eq<u> (A : Sort<u>) (a : A) : A -> Prop
+      Equality at a over A, indexed by what a is said to equal.
+
+      @Eq.refl : $Eq<u>(A, a, a)
+
+    = @Eq.refl<1>() Nat @two()
+
+    The recursor of a family in Prop eliminates only into Prop: its motive returns Prop, and it takes no level of its own for a larger universe. That is what keeps a proof from being inspected for anything but another proof. Into Prop it is transport: a proof of P at zero, and a proof that zero equals zero, give a proof of P at zero, and at @Eq.refl it reduces to the proof it was given.
+
+    P : Nat -> Prop, h : P @Nat.zero() = @Eq<1>(Nat, @Nat.zero(), \i : Nat \e : $Eq<1>(Nat, @Nat.zero(), i) P i, h, @Nat.zero(), @Eq.refl<1>() Nat @Nat.zero())
 
 Mathematics in prose
   Let \alpha be the learning rate and \n the number of steps, so that after \n updates the error is on the order of \epsilon.

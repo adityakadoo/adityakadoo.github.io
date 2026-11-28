@@ -5,8 +5,17 @@
  *   levels : "<" level ("," level)* ">"
  *   sort   : "Prop" | "Type" levels | "Sort" levels   // Type/Sort: exactly 1 level
  *   term   : iden | sort | "(" term ")" | term term | term "->" term
- *          | lambda typing term | quant typing term | const
- *   const  : "@" iden levels? tuple
+ *          | lambda typing term | quant typing term | const levels? tuple
+ *          | ind levels? tuple?
+ *   const  : "@" iden member?
+ *   member : "." iden
+ *   ind    : "$" iden
+ *   defn   : const levels? typing (NEWLINE quote)?
+ *   inductive : ind levels? ihead-params* typing (NEWLINE quote)
+ *
+ * An inductive `$I` puts three kinds of constant in Δ: the type former under `$I` (an axiom
+ * of type `&params. &indices. Sort`), the recursor under `I`, and each constructor under
+ * `I.c`. A former is a `const` node like any other; `$I<ℓ>(a, b)` is that node applied.
  *
  * Sorts are stored as a **Sort-level** `Level` (Lean-style): Prop = 0, Type<ℓ> = ℓ+1.
  * Definitional: `Sort<0> ≡ Prop`, `Sort<n+1> ≡ Type<n>`. Universes are cumulative on
@@ -122,15 +131,47 @@ export function levelEq(a: Level, b: Level): boolean {
 }
 
 /**
- * Cumulativity on levels: equal after normalize, or both closed numerals with `≤`.
- * With parameters, be conservative — only succeed when equal.
+ * Cumulativity on levels, decided structurally after normalizing. Sound for every assignment
+ * of the parameters, and conservative: `false` means "not provably", not "never".
+ *
+ *   equal levels; `0 ≤ ℓ`; numerals by value; `a ≤ x+b` when `a ≤ b`;
+ *   `x+a ≤ x+b` when `a ≤ b` (`x` itself being `x+0`);
+ *   `max(a,b) ≤ c` when both are; `ℓ ≤ max(a,b)` when `ℓ` is below either;
+ *   `imax(a,b) ≤ c` when both are; `ℓ ≤ imax(a,b)` when `ℓ ≤ b`.
  */
 export function levelLeq(a: Level, b: Level): boolean {
   const x = normalizeLevel(a);
   const y = normalizeLevel(b);
   if (levelEq(x, y)) return true;
+  if (x.l === 'num' && x.n === 0) return true;
+  if (x.l === 'max' || x.l === 'imax') return levelLeq(x.a, y) && levelLeq(x.b, y);
+  if (y.l === 'max') return levelLeq(x, y.a) || levelLeq(x, y.b);
+  if (y.l === 'imax' && levelLeq(x, y.b)) return true;
   if (x.l === 'num' && y.l === 'num') return x.n <= y.n;
-  return false;
+  if (x.l === 'num' && y.l === 'add') return x.n <= y.n;
+  const [xb, xn] = x.l === 'add' ? [x.base, x.n] : [x, 0];
+  const [yb, yn] = y.l === 'add' ? [y.base, y.n] : [y, 0];
+  return xn <= yn && xb.l !== 'num' && levelEq(xb, yb);
+}
+
+/**
+ * Whether a Sort-level is provably not 0, whatever its parameters are: so the sort is a
+ * `Type` and never `Prop`. A parameter alone may be 0, so it is not.
+ */
+export function levelNeverZero(level: Level): boolean {
+  const n = normalizeLevel(level);
+  switch (n.l) {
+    case 'num':
+      return n.n > 0;
+    case 'param':
+      return false;
+    case 'add':
+      return n.n > 0 || levelNeverZero(n.base);
+    case 'max':
+      return levelNeverZero(n.a) || levelNeverZero(n.b);
+    case 'imax':
+      return levelNeverZero(n.b);
+  }
 }
 
 export const isProp = (t: Term): boolean => t.t === 'sort' && levelEq(t.level, lvl(0));
@@ -278,6 +319,30 @@ export interface Param {
 }
 
 /**
+ * One constructor of an inductive family, as stored on the recursor for ι.
+ *
+ * `fields` are the arguments after the family's parameters. A field is recursive when its
+ * type is exactly the family at its own levels and parameters, `$I<ℓ…>(params, recIndices)`;
+ * no other occurrence of the family is accepted. Every index term is written in the
+ * vocabulary of the parameters and the fields before it.
+ */
+export interface CtorSpec {
+  /** Full Δ name, e.g. `Nat.zero`. */
+  name: string;
+  /** Non-parameter fields of the constructor, in order, under names fresh for the recursor. */
+  fields: {
+    name: string;
+    type: Type;
+    recursive: boolean;
+    /** Binders of a strictly positive arrow-recursive field (`&x:A … $I(P, recIndices)`). */
+    recParams: Param[];
+    recIndices: Term[];
+  }[];
+  /** The index arguments of the constructor's result type. */
+  resultIndices: Term[];
+}
+
+/**
  * What a constant stands for: the type declared for it, the params its term line took, and
  * that term — unless it has no term line, in which case it is an **axiom**, a constant of a
  * declared type that nothing says the value of, so it never unfolds.
@@ -286,6 +351,11 @@ export interface Param {
  * a universe, which is what declaring a base type is; `@List : Type<0> -> Type<0>` with a term
  * line is a type operator, and reads exactly as a term definition does. Universe polymorphism
  * is written with explicit level parameters: `@id<u> : &X : Sort<u> X -> X`.
+ *
+ * An inductive `$Vec` is three kinds of entry, none of them special to the rules: the type
+ * former is an axiom under `$Vec` (so `$Vec<u>(A, n)` is a call of no params, applied), the
+ * recursor is a definition with params and no body under `Vec`, and each constructor is an
+ * axiom under `Vec.nil`, `Vec.cons`. What makes the recursor reduce is `recursorOf`.
  *
  * The declared type is the type of the body, not of the constant as a function. A call
  * supplies the levels and the params and has the declared type, which is why an axiom,
@@ -303,6 +373,21 @@ export interface Definition {
   levels: string[];
   body?: Term;
   faulty?: true;
+  /**
+   * ι data on a recursor. Its params are, in order: the family's parameters, the motive, one
+   * method per constructor, the indices, and the major premise.
+   */
+  recursorOf?: {
+    /** Names of the family's parameters, as the recursor's first params (none for Nat). */
+    paramNames: string[];
+    /** How many indices the family has (0 for Nat and List, 1 for Vec). */
+    indexCount: number;
+    /** Universe level parameter names the family itself takes; the recursor may add a motive one. */
+    levelNames: string[];
+    ctors: CtorSpec[];
+  };
+  /** Marks a constructor constant for documentation / tooling. */
+  ctorOf?: { inductive: string; index: number };
 }
 
 /**
@@ -331,7 +416,10 @@ export function reachable(t: Term, ctx: Context, into: Delta = {}): Delta {
     if (!def || name in into) return;
     into[name] = def;
     reachable(def.type, ctx, into);
+    for (const p of def.params) reachable(p.type, ctx, into);
     if (def.body) reachable(def.body, ctx, into);
+    // A recursor's constructors are part of its ι story — pull them in so reduction can see them.
+    if (def.recursorOf) for (const c of def.recursorOf.ctors) reach(c.name);
   };
   switch (t.t) {
     case 'sort':
@@ -525,6 +613,34 @@ export function sameTerm(a: Term, b: Term, l: Bound = undefined, r: Bound = unde
   return false;
 }
 
+/** Whether a constant's name is an inductive's type former, which Δ keeps under `$I`. */
+export const isFormer = (name: string): boolean => name.startsWith('$');
+
+/**
+ * A type former on its own: the bare name when it takes no levels, which is how `Nat` and
+ * `List Nat` have always been written, and `$Vec<u>` when it does.
+ */
+export const showFormer = (t: Extract<Term, { t: 'const' }>): string =>
+  t.levels.length === 0 ? t.name.slice(1) : `${t.name}${showLevels(t.levels)}`;
+
+/**
+ * A type former with levels, applied: written `$Vec<u>(A, n)` rather than by juxtaposition,
+ * since that is how it is written at a use site. One without levels is left to the ordinary
+ * application printer, so `List Nat` stays as it was.
+ */
+export function formerSpine(t: Term): { head: Extract<Term, { t: 'const' }>; args: Term[] } | undefined {
+  if (t.t !== 'app') return undefined;
+  const { head, args } = peelApps(t);
+  return head.t === 'const' && isFormer(head.name) && head.levels.length > 0 ? { head, args } : undefined;
+}
+
+/** The path to the `k`-th of `n` arguments of an application spine rooted at `path`. */
+export const spineArgPath = (path: Path, k: number, n: number): Path => [
+  ...path,
+  ...Array<number>(n - 1 - k).fill(0),
+  1,
+];
+
 /**
  * A term as plain text, for an error message, written the way it would be written by hand.
  *
@@ -542,9 +658,13 @@ export function showTerm(t: Term, prec = 0): string {
     case 'var':
       return t.name;
     case 'const':
+      if (isFormer(t.name)) return showFormer(t);
       return `@${t.name}${showLevels(t.levels)}(${t.args.map((a) => showTerm(a)).join(', ')})`;
-    case 'app':
+    case 'app': {
+      const spine = formerSpine(t);
+      if (spine) return `${showFormer(spine.head)}(${spine.args.map((a) => showTerm(a)).join(', ')})`;
       return wrap(`${showTerm(t.fn, 2)} ${showTerm(t.arg, 3)}`, 2);
+    }
     case 'lam':
       return wrap(`\\${t.param} : ${showTerm(t.type, 1)} ${showTerm(t.body)}`, 0);
     case 'pi':
@@ -577,6 +697,361 @@ const unfold = (name: string, args: Term[], delta: Delta, levels: Level[] = []):
   return substMany(body, new Map(def.params.map((p, i) => [p.name, args[i]])));
 };
 
+/** Peel a left-nested application spine into its head and arguments. */
+export function peelApps(t: Term): { head: Term; args: Term[] } {
+  const args: Term[] = [];
+  let head = t;
+  while (head.t === 'app') {
+    args.unshift(head.arg);
+    head = head.fn;
+  }
+  return { head, args };
+}
+
+/** Apply `fn` to each argument in turn. */
+export const applyArgs = (fn: Term, args: Term[]): Term => args.reduce(app, fn);
+
+/** Fold a telescope back into a Π-type. */
+export const piTelescope = (params: Param[], result: Term): Term =>
+  params.reduceRight((t, p) => pi(p.name, p.type, t), result);
+
+/** Fold a telescope back into a λ-abstraction. */
+export const lamTelescope = (params: Param[], body: Term): Term =>
+  params.reduceRight((t, p) => lam(p.name, p.type, t), body);
+
+/** Whether the constant `name` occurs anywhere in `t`. */
+export function mentions(t: Term, name: string): boolean {
+  switch (t.t) {
+    case 'var':
+    case 'sort':
+      return false;
+    case 'lam':
+      return mentions(t.type, name) || mentions(t.body, name);
+    case 'pi':
+      return mentions(t.from, name) || mentions(t.to, name);
+    case 'app':
+      return mentions(t.fn, name) || mentions(t.arg, name);
+    case 'const':
+      return t.name === name || t.args.some((a) => mentions(a, name));
+  }
+}
+
+/** `name` itself when nothing in `taken` uses it, and otherwise the first free `name_k`. */
+const unused = (name: string, taken: Set<string>): string => (taken.has(name) ? fresh(name, taken) : name);
+
+/**
+ * The leading Π binders of `t` and what they land on, each binder under a name that nothing
+ * in `taken` uses (which is then taken too). A dead `_` is named `base`. A renamed binder is
+ * renamed in the rest of the telescope as well, so the result says the same thing.
+ */
+function openTelescope(t: Term, taken: Set<string>, base: string): { params: Param[]; result: Term } {
+  const params: Param[] = [];
+  let here = t;
+  while (here.t === 'pi') {
+    const name = unused(here.param === DEAD ? base : here.param, taken);
+    taken.add(name);
+    params.push({ name, type: here.from });
+    here = name === here.param ? here.to : subst(here.to, here.param, v(name));
+  }
+  return { params, result: here };
+}
+
+/** What a constructor line wrote: its full name, its type, and the line to point at. */
+export interface CtorLine {
+  name: string;
+  type: Type;
+  line: number;
+}
+
+/** An inductive head and its constructor lines, which is everything elaboration reads. */
+export interface InductiveSpec {
+  /** The family's name without the sigil: `Vec`. */
+  name: string;
+  levels: string[];
+  params: Param[];
+  /** Everything after the head's colon: the indices as a Π telescope, ending in a sort. */
+  typing: Type;
+  ctors: CtorLine[];
+  /** The head's line, to point at when the head itself is wrong. */
+  line: number;
+  /**
+   * The Sort-level a field type lives at, under the params and the fields before it. The
+   * checker is what knows, and it cannot be imported here; without it the universe check of
+   * the fields is skipped.
+   */
+  sortOf?: (ctx: Param[], type: Type) => Level | undefined;
+}
+
+export interface Elaborated {
+  /** The type former, for Δ under `$Name`. */
+  former: Definition;
+  /** The constructors, for Δ under `Name.ctor`. */
+  ctors: { name: string; def: Definition }[];
+  /** The recursor, for Δ under `Name`. */
+  recursor: Definition;
+  /** The indices, under the names the recursor binds them with. */
+  indices: Param[];
+  /** The Sort-level the family lands in. */
+  sort: Level;
+}
+
+/**
+ * The Δ entries of an inductive family, after checking that its constructors are ones the
+ * recursor can be built for.
+ *
+ * Registers nothing itself. Three things are checked, each with its own code: that every
+ * constructor builds the family at its own levels and parameters (`S042`); that the family
+ * occurs in a field only as the whole of it, a direct recursive field (`S043`); and that no
+ * field lives in a universe above the family's own (`S044`), which is what keeps `$U : Type<0>`
+ * with `@U.mk : Type<0> -> $U` from being `Type : Type`. The last is skipped into Prop, which
+ * is impredicative.
+ *
+ * A family whose sort is not provably a `Type` eliminates only into Prop, and its recursor
+ * takes no motive level. That is the conservative half of Lean's rule; see SPEC §6.
+ */
+export function elaborateInductive(spec: InductiveSpec): Elaborated {
+  const { name, levels, params, typing, ctors, line } = spec;
+  const former = `$${name}`;
+  const paramNames = params.map((p) => p.name);
+  const levelArgs: Level[] = levels.map((n) => ({ l: 'param', name: n }));
+
+  // Names written anywhere in the declaration, which nothing invented here may capture.
+  const written = new Set(paramNames);
+  freeVars(typing, written);
+  for (const c of ctors) freeVars(c.type, written);
+
+  const { params: indices, result } = openTelescope(typing, new Set(written), 'i');
+  if (result.t !== 'sort') {
+    throw new ScrollError(
+      E.BAD_TYPE,
+      `the head of "$${name}" has to end in a sort, and ends in ${showTerm(result)}`,
+      line,
+      1,
+      undefined,
+      'Write it as "$Nat : Type<0>", or with indices as "$Vec<u> (A : Type<u>) : $Nat -> Type<u>"',
+    );
+  }
+  const sort = result.level;
+  const indexCount = indices.length;
+  const intoProp = !levelNeverZero(sort);
+  const isPropItself = levelEq(sort, lvl(0));
+  const shape = `${showFormer(con(former, [], levelArgs))}${
+    paramNames.length + indexCount === 0
+      ? ''
+      : `(${[...paramNames, ...indices.map(() => '…')].join(', ')})`
+  }`;
+
+  /** The index arguments of `t` if it is the family at its own levels and params, exactly. */
+  const familyArgs = (t: Term): Term[] | undefined => {
+    const { head, args } = peelApps(t);
+    if (head.t !== 'const' || head.name !== former || head.args.length !== 0) return undefined;
+    if (head.levels.length !== levels.length) return undefined;
+    if (!head.levels.every((l, i) => levelEq(l, levelArgs[i]))) return undefined;
+    if (args.length !== paramNames.length + indexCount) return undefined;
+    if (!paramNames.every((p, i) => args[i].t === 'var' && (args[i] as { name: string }).name === p)) {
+      return undefined;
+    }
+    return args.slice(paramNames.length);
+  };
+
+  const occurrence = (c: CtorLine, where: string): never => {
+    throw new ScrollError(
+      E.BAD_RECURSIVE_OCCURRENCE,
+      `"$${name}" occurs in ${where} of "@${c.name}" in a non-strictly-positive position`,
+      c.line,
+      1,
+      undefined,
+      `A recursive field must be ${shape} or a strictly positive arrow ending in ${shape} (not in a domain, nested inside another type, or in an index)`,
+    );
+  };
+
+  const specs: CtorSpec[] = [];
+  const fieldNames = new Set<string>();
+  for (const c of ctors) {
+    const taken = new Set(paramNames);
+    freeVars(c.type, taken);
+    const { params: fields, result: built } = openTelescope(c.type, taken, 'a');
+    const resultIndices = familyArgs(built);
+    if (!resultIndices) {
+      throw new ScrollError(
+        E.BAD_CTOR_RESULT,
+        `"@${c.name}" has to build ${shape}, and builds ${showTerm(built)}`,
+        c.line,
+        1,
+        undefined,
+        `A constructor ends in the family at its own levels${paramNames.length ? ` and its parameters ${paramNames.join(', ')}, in order` : ''}; only the indices may vary`,
+      );
+    }
+    if (resultIndices.some((r) => mentions(r, former))) occurrence(c, 'an index of the result');
+
+    const specFields: CtorSpec['fields'] = [];
+    fields.forEach((f, k) => {
+      fieldNames.add(f.name);
+      // A recursive field is either `$I<ℓ…>(params, idx)` directly, or a strictly positive
+      // arrow telescope `&x₁:A₁ … &xₖ:Aₖ $I<ℓ…>(params, idx)` where `$I` does not occur in
+      // any domain `Aᵢ` or in any index.
+      const { params: recParams, result: fieldTarget } = openTelescope(f.type, new Set(taken), 'x');
+      const recIndices = familyArgs(fieldTarget);
+      const recursive =
+        recIndices !== undefined &&
+        !recParams.some((p) => mentions(p.type, former)) &&
+        !recIndices.some((r) => mentions(r, former));
+      if (!recursive && mentions(f.type, former)) occurrence(c, `the field "${f.name}"`);
+      if (recursive) {
+        for (const p of recParams) fieldNames.add(p.name);
+      }
+      if (!isPropItself && spec.sortOf) {
+        const at = spec.sortOf([...params, ...fields.slice(0, k)], f.type);
+        if (at && !levelLeq(at, sort)) {
+          throw new ScrollError(
+            E.CTOR_UNIVERSE,
+            `the field "${f.name}" of "@${c.name}" lives in ${showSort(at)}, above "$${name}" in ${showSort(sort)}`,
+            c.line,
+            1,
+            undefined,
+            `A field may live no higher than the family it builds; declare "$${name}" in a higher universe, or make the field a parameter`,
+          );
+        }
+      }
+      specFields.push({
+        name: f.name,
+        type: f.type,
+        recursive,
+        recParams: recursive ? recParams : [],
+        recIndices: recursive ? recIndices : [],
+      });
+    });
+    specs.push({ name: c.name, fields: specFields, resultIndices });
+  }
+
+  // Every name the recursor invents has to be free of everything it is written next to.
+  const taken = new Set([...written, ...indices.map((i) => i.name), ...fieldNames]);
+  const take = (want: string) => {
+    const got = unused(want, taken);
+    taken.add(got);
+    return got;
+  };
+  const motive = take('m');
+  const major = take('x');
+  const methods = specs.map((s) => take(`h_${s.name.slice(name.length + 1)}`));
+  const motiveLevel = intoProp ? undefined : unused('v', new Set(levels));
+
+  const applied = (idx: Term[]) =>
+    applyArgs(con(former, [], levelArgs), [...paramNames.map((p) => v(p)), ...idx]);
+  const indexVars = indices.map((i) => v(i.name));
+  const motiveSort = motiveLevel === undefined ? PROP : sortAt({ l: 'param', name: motiveLevel });
+  const motiveType = piTelescope(indices, arrow(applied(indexVars), motiveSort));
+
+  const methodParams: Param[] = specs.map((s, j) => {
+    const tel: Param[] = [];
+    for (const f of s.fields) {
+      tel.push({ name: f.name, type: f.type });
+      if (f.recursive) {
+        const appliedField = applyArgs(v(f.name), f.recParams.map((p) => v(p.name)));
+        const ihType = piTelescope(f.recParams, applyArgs(v(motive), [...f.recIndices, appliedField]));
+        tel.push({ name: take(`ih_${f.name}`), type: ihType });
+      }
+    }
+    const target = applyArgs(con(s.name, [], levelArgs), [
+      ...paramNames.map((p) => v(p)),
+      ...s.fields.map((f) => v(f.name)),
+    ]);
+    return { name: methods[j], type: piTelescope(tel, applyArgs(v(motive), [...s.resultIndices, target])) };
+  });
+
+  return {
+    former: { type: piTelescope(params, piTelescope(indices, result)), params: [], levels: [...levels] },
+    ctors: ctors.map((c, i) => ({
+      name: c.name,
+      // Written in the scope of the params, and stored with them Π-prefixed, so a nullary
+      // `@List.nil()` still takes `A` by arrow.
+      def: { type: piTelescope(params, c.type), params: [], levels: [...levels], ctorOf: { inductive: name, index: i } },
+    })),
+    recursor: {
+      type: applyArgs(v(motive), [...indexVars, v(major)]),
+      params: [
+        ...params,
+        { name: motive, type: motiveType },
+        ...methodParams,
+        ...indices,
+        { name: major, type: applied(indexVars) },
+      ],
+      levels: motiveLevel === undefined ? [...levels] : [...levels, motiveLevel],
+      recursorOf: { paramNames, indexCount, levelNames: [...levels], ctors: specs },
+    },
+    indices,
+    sort,
+  };
+}
+
+/**
+ * ι-reduction: `@I(params, m, methods…, indices…, @I.cj<ℓ…>() params fields…)` becomes the
+ * j-th method applied to each field, with the inductive hypothesis after each recursive one.
+ *
+ * The hypothesis for a direct recursive field `f` is the recursor again, at the same levels,
+ * with the same params, motive and methods, and with `f`'s own indices — which were written in
+ * terms of the params and the earlier fields, so the actual ones are put in for those, all at
+ * once. For a branching recursive field `f : &x₁:A₁ … &xₖ:Aₖ $I(P, e)`, the hypothesis is
+ * `\x₁:A₁' … \xₖ:Aₖ' @I(…, e', f x₁ … xₖ)` with capture-avoiding binder names.
+ *
+ * `weakMajor` lets the major premise be weakened first, which is what conversion wants: a
+ * major premise that only becomes a constructor after unfolding still reduces.
+ */
+export function iota(t: Extract<Term, { t: 'const' }>, delta: Delta, weakMajor = false): Term | undefined {
+  const def = delta[t.name];
+  const info = def?.recursorOf;
+  if (!info || def.faulty) return undefined;
+  if (t.levels.length !== def.levels.length || t.args.length !== def.params.length) return undefined;
+
+  const p = info.paramNames.length;
+  const methodsEnd = p + 1 + info.ctors.length;
+  const last = t.args[t.args.length - 1];
+  const { head, args } = peelApps(weakMajor ? weak(last, delta) : last);
+  if (head.t !== 'const' || head.args.length !== 0) return undefined;
+  if (head.levels.length !== info.levelNames.length) return undefined;
+  if (!head.levels.every((l, i) => levelEq(l, t.levels[i]))) return undefined;
+
+  const j = info.ctors.findIndex((c) => c.name === head.name);
+  if (j < 0) return undefined;
+  const ctor = info.ctors[j];
+  if (args.length !== p + ctor.fields.length) return undefined;
+
+  const fieldArgs = args.slice(p);
+  const into = new Map<string, Term>([
+    ...info.paramNames.map((n, i): [string, Term] => [n, t.args[i]]),
+    ...ctor.fields.map((f, i): [string, Term] => [f.name, fieldArgs[i]]),
+  ]);
+  const levelMap = new Map<string, Level>(
+    info.levelNames.map((n, i): [string, Level] => [n, t.levels[i]]),
+  );
+  const prefix = t.args.slice(0, methodsEnd);
+  const avoid = new Set<string>();
+  for (const a of prefix) freeVars(a, avoid);
+  for (const a of fieldArgs) freeVars(a, avoid);
+
+  let out: Term = t.args[p + 1 + j];
+  ctor.fields.forEach((f, i) => {
+    out = app(out, fieldArgs[i]);
+    if (f.recursive) {
+      const sub = new Map(into);
+      const used = new Set(avoid);
+      const bound: Param[] = [];
+      for (const rp of f.recParams) {
+        const rpType = substMany(substLevels(rp.type, levelMap), sub);
+        const name = unused(rp.name, used);
+        used.add(name);
+        sub.set(rp.name, v(name));
+        bound.push({ name, type: rpType });
+      }
+      const indices = f.recIndices.map((r) => substMany(substLevels(r, levelMap), sub));
+      const appliedField = applyArgs(fieldArgs[i], bound.map((b) => v(b.name)));
+      const recCall = con(t.name, [...prefix, ...indices, appliedField], t.levels);
+      out = app(out, lamTelescope(bound, recCall));
+    }
+  });
+  return out;
+}
+
 /**
  * One **weak** step: contract a head redex, never under a binder and never inside an
  * argument. `undefined` when the term is already in weak-head normal form.
@@ -600,7 +1075,7 @@ export function weakOnce(t: Term, delta: Delta = {}, bound: string[] = []): Term
       return fn && app(fn, t.arg);
     }
     case 'const':
-      return unfold(t.name, t.args, delta, t.levels);
+      return unfold(t.name, t.args, delta, t.levels) ?? iota(t, delta, true);
   }
 }
 
@@ -656,7 +1131,7 @@ export function reduceOnce(t: Term, delta: Delta = {}, bound: string[] = []): Te
       return arg && app(t.fn, arg);
     }
     case 'const': {
-      const done = unfold(t.name, t.args, delta, t.levels);
+      const done = unfold(t.name, t.args, delta, t.levels) ?? iota(t, delta);
       if (done) return done;
       for (let i = 0; i < t.args.length; i++) {
         const arg = reduceOnce(t.args[i], delta, bound);
@@ -900,8 +1375,10 @@ class TermParser {
     private readonly at: Token | undefined,
     private readonly ctx: Context | undefined,
     kinds: Kinds = new Map(),
+    terms: Iterable<string> = [],
   ) {
     for (const [name, kind] of kinds) this.kinds.set(name, kind);
+    for (const name of terms) if (!this.kinds.has(name)) this.shadowed.add(name);
   }
 
   /**
@@ -912,20 +1389,75 @@ class TermParser {
     return this.annot && this.ctx !== undefined;
   }
 
-  /** The kind a name stands at, if it stands for a type at all. */
-  private kindOf(name: string): Type | undefined {
+  /**
+   * The definition a bare name means, if any. A recursor is never one: its bare spelling is
+   * its family's, `Nat` being the type and `@Nat(...)` the eliminator.
+   */
+  private bare(name: string): Definition | undefined {
+    const def = this.ctx?.get(name);
+    return def?.recursorOf ? undefined : def;
+  }
+
+  /** The type former `$name`, if an inductive in scope declared one. */
+  private former(name: string): Definition | undefined {
+    return this.ctx?.get(`$${name}`);
+  }
+
+  /**
+   * Whether a bare `name` here is the type former `$name`: nothing nearer is called that,
+   * and an inductive is.
+   */
+  private bareFormer(name: string): Definition | undefined {
+    if (this.shadowed.has(name) || this.kinds.has(name) || this.bare(name)) return undefined;
+    return this.former(name);
+  }
+
+  /**
+   * The kind a name stands at, if it stands for a type at all. `sigil` says how it was
+   * written: bare, as `$name`, or as `@name`, which is never a former's spelling.
+   */
+  private kindOf(name: string, sigil: 'bare' | 'ind' | 'const' = 'bare'): Type | undefined {
+    if (sigil === 'ind') return this.former(name)?.type;
+    const def = sigil === 'const' ? this.ctx?.get(name) : undefined;
+    if (sigil === 'const') {
+      return def && def.params.length === 0 && def.levels.length === 0 && isKind(def.type) ? def.type : undefined;
+    }
     if (this.shadowed.has(name)) return undefined;
     const here = this.kinds.get(name);
     if (here) return here;
-    const def = this.ctx?.get(name);
-    return def && def.params.length === 0 && def.levels.length === 0 && isKind(def.type)
-      ? def.type
+    const named = this.bare(name);
+    if (!named) return this.former(name)?.type;
+    return named.params.length === 0 && named.levels.length === 0 && isKind(named.type)
+      ? named.type
       : undefined;
   }
 
   /** A name is a type when a binder here opened it, or a definition declares one. */
-  private isType(name: string): boolean {
-    return this.ctx !== undefined && this.kindOf(name) !== undefined;
+  private isType(name: string, sigil: 'bare' | 'ind' | 'const' = 'bare'): boolean {
+    return this.ctx !== undefined && this.kindOf(name, sigil) !== undefined;
+  }
+
+  /**
+   * Where the tuple of the `$name` at `i` opens, if it has one: a `(` touching the name, or
+   * touching the `>` that closes its levels. One with a space before it is an ordinary
+   * bracketed argument, which is what keeps `$Vec<u> (f A) n` meaning juxtaposition.
+   */
+  private tupleAt(i: number): number | undefined {
+    let last = this.toks[i];
+    let j = i + 1;
+    if (this.toks[j]?.kind === 'lt') {
+      let depth = 0;
+      for (; j < this.toks.length; j++) {
+        const kind = this.toks[j].kind;
+        if (kind === 'lt') depth++;
+        else if (kind === 'gt' && --depth === 0) break;
+      }
+      if (j >= this.toks.length) return undefined;
+      last = this.toks[j];
+      j++;
+    }
+    const open = this.toks[j];
+    return open?.kind === 'open' && open.start === last.end ? j : undefined;
   }
 
   /**
@@ -935,11 +1467,9 @@ class TermParser {
   private isTermName(name: string): boolean {
     if (this.ctx === undefined) return false;
     if (this.shadowed.has(name)) return true;
-    const def = this.ctx.get(name);
-    return (
-      def !== undefined &&
-      !(def.params.length === 0 && def.levels.length === 0 && isKind(def.type))
-    );
+    const def = this.bare(name);
+    if (!def) return false;
+    return !(def.params.length === 0 && def.levels.length === 0 && isKind(def.type));
   }
 
   /**
@@ -952,8 +1482,13 @@ class TermParser {
   private arityAt(i: number): number {
     const t = this.toks[i];
     if (t?.kind === 'sort') return 0;
+    // A tuple saturates a former by itself, so nothing after it is one of its arguments.
+    if (t?.kind === 'ind') {
+      const kind = this.kindOf(t.value, 'ind');
+      return kind && this.tupleAt(i) === undefined ? arityOf(kind) : 0;
+    }
     if (t?.kind === 'iden' || t?.kind === 'const') {
-      const kind = this.kindOf(t.value);
+      const kind = this.kindOf(t.value, t.kind === 'const' ? 'const' : 'bare');
       return kind ? arityOf(kind) : 0;
     }
     return Infinity;
@@ -972,9 +1507,11 @@ class TermParser {
         return true;
       case 'lambda':
         return bracketed;
-      case 'iden':
-        return this.isType(t.value);
+      case 'ind':
+        return this.isType(t.value, 'ind');
       case 'const':
+        return this.isType(t.value, 'const');
+      case 'iden':
         return this.isType(t.value);
       case 'open':
         return this.startsType(i + 1, true);
@@ -994,6 +1531,7 @@ class TermParser {
     if (!t) return false;
     switch (t.kind) {
       case 'iden':
+      case 'ind':
       case 'const':
       case 'open':
       case 'sort':
@@ -1072,7 +1610,8 @@ class TermParser {
       // so the second check is what stops the line at the `=` of a term line.
       if (this.annot && parts.length > 0 && (parts.length > cap || !this.startsArg(this.i))) break;
       // A name gets as far as `atom`, which has more to say about one than this does.
-      if (this.strict && parts.length === 0 && this.toks[this.i].kind !== 'iden' && !this.startsType(this.i)) {
+      const word = this.toks[this.i].kind;
+      if (this.strict && parts.length === 0 && word !== 'iden' && word !== 'ind' && !this.startsType(this.i)) {
         const t = this.toks[this.i];
         throw new ScrollError(
           E.BAD_TYPE,
@@ -1132,6 +1671,8 @@ class TermParser {
         `Define it above with "@${at.value} : <type>", or spell the name as it was defined`,
       );
     }
+    // A bare type axiom is not callable. An inductive's recursor is a definition with params
+    // (`@Nat(...)`), and its type former lives under `$Nat`, so neither is caught here.
     if (def.params.length === 0 && def.levels.length === 0 && isKind(def.type)) {
       throw new ScrollError(
         E.WRONG_SORT,
@@ -1379,9 +1920,8 @@ class TermParser {
       case 'iden': {
         this.i++;
         // Reserved sort spellings are tokens of kind `sort`, so an ordinary iden is never one.
-        // In an annotation a name is ordinarily a type. A term variable is allowed too,
-        // because a kind may be indexed by a term: in `Vec n` the `n` is the same `n` a
-        // binder opened, and refusing it would make dependency unwritable.
+        // In an annotation a name is ordinarily a type; a term variable is allowed too,
+        // because a kind may be indexed by a term: in `Vec n` the `n` is the one a binder opened.
         if (this.strict && !this.isType(t.value) && !this.isTermName(t.value)) {
           throw new ScrollError(
             E.UNKNOWN_TYPE,
@@ -1389,10 +1929,74 @@ class TermParser {
             t.line,
             columnOf(t),
             t.end + 1,
-            `Declare it above with "@${t.value} : Type<0>", or spell the name as it was declared`,
+            `Declare it above with "$${t.value} : Type<0>" or "@${t.value} : Type<0>", or spell the name as it was declared`,
           );
         }
+        // A bare name nothing nearer claims is an inductive's former, written without its `$`:
+        // `Nat`, `List Nat`. That spelling has nowhere to put levels, so a family with level
+        // params has to be written with the sigil.
+        const former = this.bareFormer(t.value);
+        if (former) {
+          if (former.levels.length > 0) {
+            throw new ScrollError(
+              E.BAD_ARITY,
+              `"$${t.value}" takes ${count(former.levels.length, 'universe level')}, which a bare "${t.value}" has nowhere to write`,
+              t.line,
+              columnOf(t),
+              t.end + 1,
+              `Write it as "$${t.value}<${former.levels.join(', ')}>"`,
+            );
+          }
+          return con(`$${t.value}`, [], []);
+        }
         return v(t.value);
+      }
+      case 'ind': {
+        this.i++;
+        const def = this.former(t.value);
+        if (this.ctx && !def) {
+          throw new ScrollError(
+            E.UNKNOWN_TYPE,
+            `"$${t.value}" is not an inductive anything in scope declares`,
+            t.line,
+            columnOf(t),
+            t.end + 1,
+            `Declare it above with "$${t.value} : Type<0>" and its constructors, or spell the name as it was declared`,
+          );
+        }
+        const tuple = this.tupleAt(this.i - 1);
+        const levels = this.optLevels();
+        if (def && def.levels.length !== levels.length) {
+          const want = def.levels.length;
+          throw new ScrollError(
+            E.BAD_ARITY,
+            `"$${t.value}" takes ${count(want, 'universe level')}, and was given ${levels.length}`,
+            t.line,
+            columnOf(t),
+            t.end + 1,
+            want === 0 ? `Write it as "$${t.value}" with no level brackets` : `Write it as "$${t.value}<${def.levels.join(', ')}>"`,
+          );
+        }
+        const head = con(`$${t.value}`, [], levels);
+        if (tuple === undefined) return head;
+        // The tuple is the params and then the indices, applied in turn, and all of them.
+        const open = this.toks[tuple];
+        this.i = tuple + 1;
+        const args = this.args(open);
+        const want = def ? arityOf(def.type) : args.length;
+        if (args.length !== want) {
+          throw new ScrollError(
+            E.BAD_ARITY,
+            `"$${t.value}" takes ${count(want, 'argument')} (its parameters, then its indices), and was given ${args.length}`,
+            t.line,
+            columnOf(t),
+            t.end + 1,
+            want === 0
+              ? `Write it as "$${t.value}${showLevels(levels)}", with no brackets, or "()"`
+              : 'Write every parameter and index in the brackets, or apply it by juxtaposition with no brackets touching the name',
+          );
+        }
+        return applyArgs(head, args);
       }
       case 'open': {
         this.i++;
@@ -1469,14 +2073,16 @@ class TermParser {
  * the constants in the term are checked against — a term line hands one over, so that a call
  * to something undefined is an error there, while prose mentioning `@Name` is only prose.
  * `kinds` are the names the line's own params opened as types, with the kind each was
- * opened at, which is what lets a word in the line be read as one.
+ * opened at, which is what lets a word in the line be read as one. `terms` are the names the
+ * line's params opened as terms, which a definition of the same name does not reach past.
  */
 export const parseTerm = (
   toks: Token[],
   at?: Token,
   ctx?: Context,
   kinds?: Kinds,
-): Term => new TermParser(toks, at, ctx, kinds).parse();
+  terms?: Iterable<string>,
+): Term => new TermParser(toks, at, ctx, kinds, terms).parse();
 
 /**
  * A type starting at `toks[i]`, with the index of the first token past it.
@@ -1491,4 +2097,5 @@ export const parseTypeAt = (
   at: Token,
   ctx?: Context,
   kinds?: Kinds,
-): { type: Type; next: number } => new TermParser(toks, at, ctx, kinds).type(i);
+  terms?: Iterable<string>,
+): { type: Type; next: number } => new TermParser(toks, at, ctx, kinds, terms).type(i);

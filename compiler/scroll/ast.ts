@@ -19,7 +19,7 @@
  * Every node keeps the tokens it was written with, so the renderer can reproduce a line
  * exactly, spacing included.
  */
-import type { Delta, Kinds, Param, Term, Type } from './term';
+import type { Definition, Delta, Kinds, Param, Term, Type } from './term';
 import type { Token } from './tokens';
 
 /** Where a node sits in the file, for diagnostics and for source mapping. */
@@ -84,21 +84,22 @@ export interface TermBlock extends Span {
 /**
  * `@Name<u…> : type`, with or without a body: a definition.
  *
- * With a body holding a term line it is **descriptive** — the line says what the constant
- * is, and its params are what a call has to supply. With no term line it is **axiomatic**:
- * the type is all that is said, the constant never unfolds, and being param-less it is
- * nullary. With no type at all it is ill-formed and never reaches Δ.
+ * Typing on the head is required. With a body holding a term line it is **descriptive** —
+ * the line says what the constant is, and its params are what a call has to supply. With no
+ * term line it is **axiomatic**: the type is all that is said, the constant never unfolds,
+ * and being param-less it is nullary.
  *
- * `@Nat : Type<0>` is the third case, declaring a base type rather than a term.
- * Universe polymorphism is written with explicit level parameters on the head.
+ * `@Nat : Type<0>` declares a base type rather than a term. Universe polymorphism is written
+ * with explicit level parameters on the head. Prefer `$Nat` for inductives — that registers
+ * a type former and a recursor rather than a bare type axiom.
  */
 export interface DefnBlock extends Span {
   kind: 'defn';
   name: string;
   /** Universe level parameter names from the head; empty when none. */
   levels: string[];
-  /** Absent when the head carried no type, which is what keeps it out of Δ. */
-  declared?: Type;
+  /** The type written on the head; always present. */
+  declared: Type;
   /** From the term line in the body; empty for an axiom. */
   params: Param[];
   children: Block[];
@@ -106,7 +107,39 @@ export interface DefnBlock extends Span {
   body?: Term;
 }
 
-export type Block = LineBlock | HeadingBlock | QuoteBlock | ListBlock | TermBlock | DefnBlock;
+/**
+ * `$Name<u…> (params…)* : indices -> sort` with constructors in the body: an inductive family.
+ *
+ * Three kinds of constant go into Δ: the type former under `$Name` (written `$Name<ℓ>(…)`, or
+ * bare `Name` when the family has no levels), each constructor `@Name.ctor` under
+ * `Name.ctor`, and the recursor `@Name(…)` under `Name`.
+ */
+export interface InductiveBlock extends Span {
+  kind: 'inductive';
+  name: string;
+  levels: string[];
+  /** Telescope of parameters (empty for Nat; one entry for List and Vec). Not indices. */
+  params: Param[];
+  /** Everything the head wrote after its colon, e.g. `$Nat -> Type<u>`. */
+  typing: Type;
+  /** The indices, under the names the recursor binds them with (one for Vec). */
+  indices: Param[];
+  /** The sort the family lands in, e.g. `Type<u>`. */
+  sort: Type;
+  ctors: { name: string; type: Type }[];
+  /** The recursor as it went into Δ, for a reader who wants its type. */
+  recursor: Definition;
+  children: Block[];
+}
+
+export type Block =
+  | LineBlock
+  | HeadingBlock
+  | QuoteBlock
+  | ListBlock
+  | TermBlock
+  | DefnBlock
+  | InductiveBlock;
 
 export interface Document {
   blocks: Block[];

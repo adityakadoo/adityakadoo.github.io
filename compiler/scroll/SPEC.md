@@ -5,7 +5,7 @@ Calculus of Constructions in it — Lean-style explicit universe levels, cumulat
 numerals (`Prop ≤ Type<0> ≤ Type<1> ≤ …`), impredicative into Prop, predicative elsewhere.
 Every term in a note is typed and reduced when the note is built, so a page is static HTML and
 a reader runs no JavaScript to read a derivation. There is no Markdown syntax: structure comes
-from indentation and blank lines, and the only meaningful characters inside a line are four
+from indentation and blank lines, and the only meaningful characters inside a line are five
 sigils and the structural marks.
 
 This document is the specification and the implementation map. The grammar below is the
@@ -14,21 +14,25 @@ deviation from the original sketch is marked `[fix]` with the reason.
 
 ## 1. Sigils
 
-Four characters carry meaning inside a line, and each needs an identifier touching it:
+Five characters carry meaning inside a line, and each needs an identifier touching it:
 
 | Written | Is | Renders as |
 | --- | --- | --- |
 | `@name` | a constant | `<strong>name</strong>`; in maths, the name in bold |
+| `$name` | an inductive type former | `<em>$name</em>` in raw; the bare name otherwise. In a term, `$Vec<u>(A, n)` |
 | `#name` | underline | `<u>name</u>` |
 | `\name` | a lambda | a binder in a term; in prose, maths / `<code>` / raw with the `\` |
 | `&name` | a quantifier | a binder in a type; in prose, a translucent red highlight |
 
 `@name` is a constant wherever it appears. In a term it is called, so it carries the brackets
-of its arguments; in prose it is only the name of one. There is no emphasis character in the
-language. Prose follows the page's term view (raw / code / maths): raw keeps every sigil
-visible with its formatting; `\name` is KaTeX in maths, `<code>` in code, and literal in raw;
-`&name` is always a highlight over the name (with the `&` kept in raw). `:` is needed for
-types.
+of its arguments; in prose it is only the name of one. A dotted member with no space
+(`@Nat.zero`) folds into one constant name. `$name` names the type former of an inductive
+declaration; a family with no universe levels may also be written bare, `name`, wherever
+nothing nearer is called that (§3a).
+There is no emphasis character in the language. Prose follows the page's term view
+(raw / code / maths): raw keeps every sigil visible with its formatting; `\name` is KaTeX in
+maths, `<code>` in code, and literal in raw; `&name` is always a highlight over the name
+(with the `&` kept in raw). `:` is needed for types. Escape a literal dollar as `\$`.
 
 A sigil is only a sigil when an identifier touches it, so `# hash` and a lone `@` are plain
 text.
@@ -109,27 +113,39 @@ one escape a paragraph is likely to need, since a line starting with a bare `=` 
 prog      : section*
 
 section   : NEWLINE (block NEWLINE)*                a blank line separates one from the next
-block     : line | quote | heading | list | termline | defn
+block     : line | quote | heading | list | termline | defn | inductive
 line      : word+
 quote     : INDENT section DEDENT
 heading   : line NEWLINE quote
 list      : (line | heading) (NEWLINE (line | heading))+
 
-defn      : const levels? typing? (NEWLINE quote)?  on a defn, each level must be an iden
+defn      : const levels? typing (NEWLINE quote)?   typing required; each level must be an iden
 typing    : ":" term                                a type is a term; what level it stands at
                                                     is settled by checking, not by the grammar
-termline  : params "=" term
-params    : "" | params "," iden typing             every free variable of the term, typed
-term      : iden                                    a variable, or a nullary definition by name
+inductive : ind levels? ihead-params* typing (NEWLINE quote)
+                                                    levels are idens; typing is the indices as
+                                                    a Π telescope ending in a sort
+ihead-params : "(" iden typing ("," iden typing)* ")"
+                                                    the family's parameters; groups may repeat,
+                                                    and a later type may use an earlier name
+termline  : params? "=" term                        delta-defns still take params from here
+params    : iden typing ("," iden typing)*          every free variable of the term, typed; a
+                                                    later type may use an earlier name
+term      : iden                                    a variable, a nullary definition by name,
+                                                    or a level-less former written bare
           | sort                                    a universe: Prop, Type<ℓ>, or Sort<ℓ>
           | "(" term ")"                            bracketing only
           | term term                               application, associating left; in a type,
-                                                    a kind applied to term indices (`Vec n`)
+                                                    a family applied to params and indices
           | term "->" term                          a `&` with a dead binder, grouping right
           | lambda typing term                      abstraction; the binder carries its type
           | quant typing term                       a Π; over a live binder, dependent
-          | const                                   a call; levels and args must match Δ
-const     : "@" iden levels? tuple                  call sites write levels explicitly
+          | const levels? tuple                     a call; levels and args must match Δ
+          | ind levels? tuple?                      a type former; levels must match Δ; the
+                                                    tuple, touching, is params then indices
+const     : "@" iden member?                        `@Nat.zero` is one name, `Nat.zero`
+member    : "." iden                                no space before the dot; at most one
+ind       : "$" iden
 tuple     : "(" ")" | "(" term ("," term)* ")"      any terms, in a call
 level     : number | level "+" number | "max" levels | "imax" levels | iden
 levels    : "<" level ("," level)* ">"              reject empty `<>`; omit only when arity 0
@@ -143,12 +159,23 @@ lambda    : "\" iden
 quant     : "&" iden
 escape    : "\" <char not matching [_A-Za-z]>
 text      : <run of characters that is none of the above>
-word      : iden | sort | number | const | underline | lambda | quant | escape | text
+word      : iden | sort | number | const | ind | underline | lambda | quant | escape | text
 ```
 
 There is **no level inference**. If a definition has level parameters, every call must write
-them (`@id<1>() Nat`, not bare `@id() Nat`). Omit `<>` only when there are zero level params.
-`Prop`, `Type` and `Sort` are reserved and cannot be defined.
+them (`@id<1>() Nat`, not bare `@id() Nat`), and the same goes for a type former
+(`$Vec<0>(Nat, n)`, never bare `Vec`). Omit `<>` only when there are zero level params; a
+wrong count is `S031` either way. `Prop`, `Type` and `Sort` are reserved and cannot be defined.
+
+The constructor lines of an `inductive` are the `defn`s directly in its `quote`: each has a
+typing and nothing else — no levels of its own (they share the family's), no term line — and
+its name must be `I.ctor` for the family `$I` (`S032` otherwise). Prose may sit among them.
+
+A former's `tuple` must **touch** the name, or the `>` closing its levels, exactly as a call's
+does. It holds every parameter and then every index, and the count must be the former's
+arity (`S031`); `$Nat()` is allowed because `Nat` takes none, and `$List()` is not. Bracket
+and space are what keep juxtaposition available: `$List Nat` and `$Vec<0> Nat n` are plain
+application, and `$Vec<0> (f A) n` applies the former to a bracketed `f A`.
 
 `heading` and the second alternative of `list` are the same production. They are told apart
 by how many of them stand together, which is the one rule worth remembering:
@@ -175,11 +202,12 @@ A `termline` takes no part in any of that. It is not a `line`, so it cannot be a
 `list`, which means it ends whichever run it lands in; and it has no `quote` after it, so
 anything indented below it is `S003`. A term ends with its line.
 
-Nor does a `defn`. A line is a definition when it is a `const` followed by a `:`, or a `const`
-owning a body; a bare `@Name` with neither is an ordinary sentence naming a constant. Nothing
-else belongs on the head (`S032`), and there is no blank line between a head and its body — a
-definition is the two together — so a blank line there is `S032` as well, rather than quietly
-making the head a paragraph and the body a quote.
+Nor does a `defn`. A line is a definition when it is a `const` (optionally with levels) followed
+by a `: type`, or when a `const` owns a body — and in every case the head must carry that
+typing (`S032` if it does not). A bare `@Name` with neither levels, typing, nor a body is an
+ordinary sentence naming a constant. Nothing else belongs on the head, and there is no blank
+line between a head and its body — a definition is the two together — so a blank line there is
+`S032` as well, rather than quietly making the head a paragraph and the body a quote.
 
 Inside a term, application associates to the left, so `f g x` is `(f g) x`. A binder's body
 is the rest of its context, so `\x : Nat f x` is `λx:Nat.(f x)` and `(\x : Nat f) x` is how to
@@ -256,17 +284,19 @@ deliberately plain:
   in, *without* the constant, which is what rules recursion out.
 - What a body defines stays in that body. Entering a body copies Δ.
 
-There are three kinds, told apart by the type in the head and by whether the body has a term
-line in it:
+There are four kinds, told apart by the sigil on the head, the type in the head, and whether
+the body has a term line in it:
 
 | Head | Body | Is | Δ holds |
 | --- | --- | --- | --- |
-| `@Nat : Type<0>` | prose, no term line | a **type** | the name, as a type |
+| `@Nat : Type<0>` | prose, no term line | a **type** axiom | the name, as a type |
 | `@suc : Nat -> Nat` | prose, no term line | an **axiom** | a declared type, no params, no body |
 | `@two : Nat` | prose and one term line | a **descriptive** definition | the type, the params of its term line, and the term |
 | `@id<u> : &X : Sort<u> X -> X` | term line | **universe-polymorphic** | level params, type scheme, params, body |
+| `$Vec<u> (A : Type<u>) : $Nat -> Type<u>` | constructors `@Vec.nil : …`, … | an **inductive family** | the former under `$Vec`, each ctor under `Vec.nil`, …, the recursor under `Vec` |
 
-`Prop`, `Type` and `Sort` are reserved: `@Prop : …`, `@Type : …` and `@Sort : …` are `S041`.
+`Prop`, `Type` and `Sort` are reserved: `@Prop : …`, `@Type : …` and `@Sort : …` are `S041`
+(and likewise `$Prop`, …).
 
 A descriptive definition takes its params from its term line, not from its head `[fix]`, and
 the type in the head is the type of the *body* rather than of the constant seen as a function.
@@ -275,16 +305,98 @@ arguments and has type `Nat`. Exactly one term line among a body's direct blocks
 right-hand side; two is `S033`.
 
 An **axiom is nullary**. It has no term line and therefore no params, so it is always called
-with none and its arrows are what apply it: `@suc()` has type `Nat -> Nat`, and `@suc() @zero()`
-is how it is applied. It never unfolds, which is the point of declaring one.
+with none and its arrows are what apply it: `@Nat.succ()` has type `Nat -> Nat`, and
+`@Nat.succ() @Nat.zero()` is how it is applied. It never unfolds, which is the point of
+declaring one.
 
-A **type** declaration is the only way a base type comes to exist. A type name nothing declares
-is `S035`, which is also what keeps prose and term lines apart (§2). Declaring a type and then
-using it as a term, or the reverse, is `S038`.
+An **inductive** `$I<ℓ…> (params) : indices -> sort` puts three kinds of constant into Δ,
+none of them special to the typing rules:
 
-A definition with no type in its head is **ill-formed**. It still reads, but there is nothing
-to check a call against, so the name never enters Δ and calling it is `S030`, the same error
-as calling a name nobody wrote.
+| Δ key | Is | Type | Written |
+| --- | --- | --- | --- |
+| `$I` | the **type former**, an axiom with the family's levels | `&params. &indices. sort` | `$I<ℓ…>(params, indices)`, or by juxtaposition |
+| `I.c` | each **constructor**, an axiom with the family's levels | `&params. ctorType` | `@I.c<ℓ…>()`, then applied by its arrows |
+| `I` | the **recursor**, params and no body | see below | `@I<ℓ…, v>(…)`; there is no `.rec` |
+
+A former is a `const` node like any other (`$Vec<u>(A, n)` is `$Vec<u>` applied to `A` and
+then `n`), so conversion, substitution, reduction and `reachable` treat it as they treat any
+constant. A family with **no** level params may also be written **bare**, `Nat` or `List Nat`,
+wherever no binder, param or definition nearer is called that; the bare name resolves to the
+same `$Nat` node and prints back as `Nat`. A family with level params cannot be (`S031`): there
+is nowhere to write the levels. Bare `@I` without call brackets is still `S029`.
+
+The typing after the head's colon is the **indices** as a Π telescope, then the sort the
+family lands in: `$Vec<u> (A : Type<u>) : $Nat -> Type<u>` has one parameter and one index.
+Parameters are fixed across the whole family; indices vary from constructor to constructor.
+A constructor line is written in the scope of the parameters, and its type is stored with
+them Π-prefixed, which is why `@List.nil()` still takes `A` by arrow:
+
+```
+$Vec<u> (A : Type<u>) : $Nat -> Type<u>
+  @Vec.nil : $Vec<u>(A, @Nat.zero())
+  @Vec.cons : A -> &n : $Nat $Vec<u>(A, n) -> $Vec<u>(A, @Nat.succ() n)
+```
+
+The **recursor** takes, in order: the parameters, the motive `m`, one method per constructor,
+the indices, and the major premise. For `Vec` it is `@Vec<u, v>(A, m, h_nil, h_cons, i, x)`:
+
+```
+m      : &i : Nat $Vec<u>(A, i) -> Sort<v>                 the indices, then the major's type
+h_nil  : m @Nat.zero() (@Vec.nil<u>() A)
+h_cons : &a : A &n : Nat &a_1 : $Vec<u>(A, n) m n a_1 -> m (@Nat.succ() n) (@Vec.cons<u>() A a n a_1)
+i      : Nat
+x      : $Vec<u>(A, i)                                        and the result is m i x
+```
+
+A method takes the constructor's fields in order, with the **inductive hypothesis** for a
+recursive field straight after it, at that field's own indices; it concludes the motive at the
+constructor's result indices and the constructor applied to the params and the fields. Every
+name the recursor invents — the motive, the major premise, the methods, the hypotheses, a
+field written as a bare `->`, an index written without a binder — is picked fresh against
+every name the declaration wrote, by suffixing (`m`, `m_1`, …), so a param called `m` or a
+field called `x` is never captured. A bare-arrow field is named `a`, an unnamed index `i`.
+
+Reduction includes **ι**: a recursor call whose major premise is `@I.cj<ℓ…>() params fields`
+at the family's levels contracts to the j-th method applied to each field, followed for each
+recursive field `f` by `@I<ℓ…>(params, m, methods, f's indices, f)` — the recursor again, at
+the same levels and with the same params, motive and methods, with the actual params and
+earlier fields put into `f`'s index terms **all at once**. Under conversion the major premise
+is weakened first, so one that only becomes a constructor after unfolding still reduces.
+
+Three things are checked when an inductive is declared, each with its own code:
+
+- **`S042`** — every constructor's type ends in `$I<its own levels>(params, indices)`, the
+  params being exactly the family's parameter variables in order. Only the indices may vary.
+- **`S043`** — the family occurs in a field only as the whole of a **direct recursive field**,
+  of type exactly `$I<levels>(params, indices)`. Under an arrow (reflexive, or negative), nested
+  inside another type (`$List $R`), or in an index, it is refused; nothing is quietly treated
+  as non-recursive.
+- **`S044`** — no field lives in a universe above the family's: the Sort-level of each field
+  type, under the params and the earlier fields, must be provably `≤` the family's. That is
+  what refuses `$U : Type<0>` with `@U.mk : Type<0> -> $U`, which would be `Type : Type` again.
+  Into exactly Prop the check is skipped, Prop being impredicative; into `Sort<u>`, which may or
+  may not be Prop, it is made.
+
+**Elimination from Prop.** A family whose Sort-level is not provably non-zero — `Prop`, or a
+`Sort<u>` that might be — eliminates **only into Prop**: its motive returns `Prop`, and its
+recursor takes no motive level, only the family's own (`@Eq<u>(…)`, `@True(…)`). A family
+provably in `Type` (`Type<u>`, `Sort<u+1>`, `max<u, 1>`) gets the extra motive level `v` and
+eliminates into any `Sort<v>`. Asking a Prop family for something in `Type` is a type error in
+the motive argument, since `Type<0>` is not `≤ Prop`. This is the conservative half of Lean's
+rule; what is left out is listed in §6.
+
+```
+$Eq<u> (A : Sort<u>) (a : A) : A -> Prop
+  @Eq.refl : $Eq<u>(A, a, a)
+```
+
+A **type** axiom (`@Nat : Type<0>`) is still a way a base type comes to exist; inductives are
+the preferred spelling when constructors matter. A type name nothing declares is `S035`,
+which is also what keeps prose and term lines apart (§2). Declaring a type and then using it
+as a term, or the reverse, is `S038`.
+
+A definition head **must** carry a type (`S032` if it does not). A bare `@Name` in prose is
+only a mention; `@Name` with a body or levels but no `: type` is an error.
 
 A definition whose term does **not** have the type its head declared is a different thing. It
 enters Δ, because taking it out would report a call to it as a name nobody wrote, which is not
@@ -313,8 +425,11 @@ with `(sort)`: `Sort ℓ : Sort (ℓ+1)`. Pi-types live at `Sort(imax u v)` wher
 Sort-levels of domain and codomain — **impredicative into Prop** (`imax(_, 0) → 0`) and
 **predicative** elsewhere (`imax` becomes `max` when the codomain level is a positive numeral).
 Level expressions are normalized before ≃/≤: fold numerals in `+`/`max`; simplify `imax` when
-its second argument is a numeral; with level parameters, `≤` is conservative (equal after
-normalize, or both closed numerals).
+its second argument is a numeral. With level parameters, `≤` is decided structurally and
+conservatively — true only when it holds for every assignment: equal levels; `0 ≤ ℓ`;
+numerals by value; `a ≤ x+b` when `a ≤ b`; `x+a ≤ x+b` when `a ≤ b`; `ℓ ≤ max(a, b)` when `ℓ`
+is below either side; `max(a, b) ≤ c` (and `imax(a, b) ≤ c`) when both sides are;
+`ℓ ≤ imax(a, b)` when `ℓ ≤ b`.
 
 ```
 (sort)   Γ ⊢ Sort ℓ : Sort (ℓ+1)
@@ -330,7 +445,8 @@ normalize, or both closed numerals).
 
 Conversion is the triple **(weak)**, **(form)**, **(conv)** in `term.ts`. Both sides are
 reduced to weak-head normal form; their outer constructors are matched; the pieces convert —
-including the term indices of a dependent type, so `Vec ((\k : Nat k) zero)` is `Vec zero`.
+including the term indices of a dependent type, so `$Vec<0>(Nat, (\k : Nat k) @Nat.zero())`
+is `$Vec<0>(Nat, @Nat.zero())`.
 When unfolding delta, level arguments are substituted into the body scheme as well.
 Cumulativity is separate: sorts rise along the hierarchy, and Pi-types compare with an
 invariant domain and a cumulative codomain. Weakening is silent — Γ is a list the rules
@@ -339,9 +455,10 @@ append to. Self-application of a polymorphic identity needs Prop (impredicative)
 
 Two types are equal up to α and β, so `ΠX.X→X` and `ΠY.Y→Y` are one type, and so are
 `(\X : Type<0> X) Nat` and `Nat`. A type operator is an ordinary definition at kind
-`Type<0> -> Type<0>`; a type family is one at kind `Nat -> Type<0>`. Applying a dependent
-function substitutes into the codomain: that is ordinary β, and it is what makes
-`(\n : Nat \x : Vec n x) zero` have type `Vec zero -> Vec zero`.
+`Type<0> -> Type<0>`; a type family is one at kind `Nat -> Type<0>`, or an inductive family
+like `$Vec`. Applying a dependent function substitutes into the codomain: that is ordinary β,
+and it is what makes `(\n : Nat \x : $Vec<0>(Nat, n) x) @Nat.zero()` have type
+`$Vec<0>(Nat, @Nat.zero()) -> $Vec<0>(Nat, @Nat.zero())`.
 
 Universe polymorphism is written with level parameters on the definition head and explicit
 levels at every call: `@id<u> : &X : Sort<u> X -> X` with body `\X : Sort<u> \x : X x`,
@@ -406,6 +523,13 @@ each level of nesting goes one deeper.
 | heading | `<h2>`…`<h6>` with a slug as `id`, wrapped in a `<section>` at the top level |
 | term | `<div class="derivation">` holding one `<div class="derivation-line">` per step, each a `.derivation-term` and a `.derivation-reason` |
 | defn | `<div class="definition">` holding a `<p class="definition-head">` and, when there is one, a `<blockquote class="definition-body">` |
+| inductive | `<div class="definition inductive">`: the head `$I<ℓ…> (params) : typing`, then the body, whose constructor lines render as defns |
+
+In a term, a type former is set as a type — italic in maths, never with call brackets. One
+without levels prints as its bare name (`Nat`, `List Nat`); one with levels as `$Vec<u>` in
+raw, `Vec<u>` in code and `Vec⟨u⟩` in maths, and once applied, as the tuple it was written
+with: `$Vec<u>(A, n)`, `Vec<u>(A, n)`, `Vec⟨u⟩(A, n)`. (A partial application with levels is
+printed as a tuple too, which does not read back, since a tuple must be complete.)
 
 Past `h6` the tag clamps and `aria-level` carries the real depth, so a screen reader still
 gets the structure. Slugs come from `github-slugger`, which makes a repeated title unique by
@@ -489,13 +613,14 @@ it at all.
 A term that does not type is not reduced. The block shows the goal alone and the reason under
 it — and the note still publishes (§3b).
 
-Reduction is beta **and delta**. A call whose definition is in Δ *and has a body* is a redex
+Reduction is beta, delta, **and ι**. A call whose definition is in Δ *and has a body* is a redex
 on the same footing as an application of a lambda, so one leftmost-outermost order runs over
 both and a constant unfolds before anything inside its own arguments is touched. An axiom has
 no body and is inert, and so is a definition marked faulty (§3a), on exactly that footing:
-nothing it would have put into the term can reach anywhere. Unfolding puts the arguments in
-for the params *all at once*; done one after another, the second substitution could reach
-into what the first had put there.
+nothing it would have put into the term can reach anywhere. A recursor call whose major
+premise is a constructor contracts by **ι** to the matching method (with inductive hypotheses
+for recursive arguments). Unfolding puts the arguments in for the params *all at once*; done
+one after another, the second substitution could reach into what the first had put there.
 
 A binder over a type is a redex like any other, and what it does with what it is given is
 put it into the **annotations** of its body rather than into its variables: `(λX:Type.M) A`
@@ -545,13 +670,13 @@ to read a derivation.
 | File | Role |
 | --- | --- |
 | `lines.ts` | Splits physical lines, counts leading spaces, flags tabs. The pre-lexer; indentation is validated by the parser, not here. |
-| `tokens.ts` | The lexer. Scans one line into `const`, `underline`, `lambda`, `all`, `iden`, `sort`, `number`, `text` (escapes included) and the structural marks, each with its line, its `[start, end)` offsets and the whitespace in front of it. It knows no structure, because a line has none. |
-| `ast.ts` | Six block kinds — `line`, `heading`, `quote`, `list`, `term`, `defn` — plus `ListItem`. Every prose node keeps the tokens it was written with and the lines it spans; a `term` node keeps a parsed `Term`, its params, the type expected of it and the Δ it can reach, and a `defn` keeps its name, its declared type, its params and its body. |
-| `term.ts` | ECC as one grammar: `Term`/`Type`, Sort-level `Level`, `normalizeLevel` / `levelEq` / `levelLeq` / `formSort` / `leq`, `substLevels`, `Delta` with `levels`, the parser (levels, sorts, annotations accept term indices up to a kind's arity), free variables, capture-avoiding substitution into every annotation, `reachable`, `size`, **(weak)** / **(form)** / **(conv)** for definitional equality, cumulativity via `leq`, `reduceOnce` / `normalForm` for the derivation's strong reduction, and `Path` with `at`, `replaceAt`, `normaliseAt`. |
-| `check.ts` | The rules of §3b — including (form), (conv) and (cumul) — producing a `Deriv` tree; `trace`, which writes a tree out as the column of lines of §4; and the comparison of a descriptive definition's declared type against the one derived. |
+| `tokens.ts` | The lexer. Scans one line into `const` (with at most one folded `.member`), `ind`, `underline`, `lambda`, `all`, `iden`, `sort`, `number`, `text` (escapes included) and the structural marks, each with its line, its `[start, end)` offsets and the whitespace in front of it. It knows no structure, because a line has none. |
+| `ast.ts` | Seven block kinds — `line`, `heading`, `quote`, `list`, `term`, `defn`, `inductive` — plus `ListItem`. Every prose node keeps the tokens it was written with and the lines it spans; a `term` node keeps a parsed `Term`, its params, the type expected of it and the Δ it can reach; a `defn` keeps its name, its declared type, its params and its body; an `inductive` keeps its params, typing, indices, sort, constructors and the recursor it put in Δ. |
+| `term.ts` | ECC as one grammar: `Term`/`Type`, Sort-level `Level`, `normalizeLevel` / `levelEq` / `levelLeq` / `levelNeverZero` / `formSort` / `leq`, `substLevels`, `Delta` with `levels`, the parser (levels, sorts, `$I<ℓ>(…)` formers and bare level-less formers, annotations accept term indices up to a kind's arity), free variables, capture-avoiding substitution into every annotation, `reachable`, `size`, **(weak)** / **(form)** / **(conv)** for definitional equality, cumulativity via `leq`, `reduceOnce` / `normalForm` for the derivation's strong reduction, and `Path` with `at`, `replaceAt`, `normaliseAt`. Also inductives: `elaborateInductive` (the constructor checks `S042`–`S044`, fresh names, the recursor telescope and the Prop restriction) and `iota`. |
+| `check.ts` | The rules of §3b — including (form), (conv) and (cumul) — producing a `Deriv` tree; `trace`, which writes a tree out as the column of lines of §4; and the comparison of a descriptive definition's declared type against the one derived. A former, a constructor and a recursor are all checked by (const); nothing in it knows about inductives. |
 | `tex.ts` | A name to TeX by the rules of §1 under a face, a type, a term with only the brackets that change the reading, written against a `Display` saying which binders and constants are settled, a judgement, and a line of a trace. `texOfSymbol` is the prose-only variant that may name a symbol. Also the KaTeX calls, which are the only place anything touches KaTeX. |
-| `parse.ts` | Recursive descent on indentation, carrying Δ. `blocks(depth, scope)` reads runs until a line shallower than `depth` and returns; `run(depth, scope)` collects the lines of one run with their bodies and decides, from how many there are, whether they make a paragraph, a heading or a list. Validating indentation, refusing to consume the blank lines before a dedent, adding a definition to the scope only after its own body is parsed, and the strict/soft split of §2 are the subtle parts. It is also where a descriptive definition is type-checked, because what that decides is whether the name may be called at all. |
-| `render.ts` | Tree to HTML: the six block renderings, the three inline ones, slugs, and the heading list for the table of contents. A term block is checked and reduced here, which is the one place the renderer does more than translate — the derivation is what a term line *renders as*, and it is a pure function of it. |
+| `parse.ts` | Recursive descent on indentation, carrying Δ. `blocks(depth, scope)` reads runs until a line shallower than `depth` and returns; `run(depth, scope)` collects the lines of one run with their bodies and decides, from how many there are, whether they make a paragraph, a heading or a list. Validating indentation, refusing to consume the blank lines before a dedent, adding a definition to the scope only after its own body is parsed, and the strict/soft split of §2 are the subtle parts. It is also where a descriptive definition is type-checked, because what that decides is whether the name may be called at all, and where an inductive head is read (parameter groups, the typing, a provisional `$I` for the constructor lines) and handed to `elaborateInductive` with the checker as its `sortOf`. |
+| `render.ts` | Tree to HTML: the seven block renderings, the three inline ones, slugs, and the heading list for the table of contents. A term block is checked and reduced here, which is the one place the renderer does more than translate — the derivation is what a term line *renders as*, and it is a pure function of it. |
 | `errors.ts` | The codes below, and `ScrollError`. |
 | `index.ts` | Orchestration, diagnostic conversion, the in-page error box. |
 | `types.ts` | The `CompiledNote` contract. `extra` carries the compiler's name and the tree. `SCHEMA_VERSION` is 7. |
@@ -593,6 +718,9 @@ the note is published.
 | `S039` | the same name given a type twice in one params list |
 | `S040` | a binder or a param with no type after it |
 | `S041` | a definition whose name is a reserved sort (`Prop`, `Type`, or `Sort`) |
+| `S042` | a constructor whose type does not end in its family at the family's own levels and parameters |
+| `S043` | the family occurring in a constructor other than as a whole, direct recursive field (v1) |
+| `S044` | a constructor field living in a universe above its family's |
 
 `S004` through `S024`, and every `D` code, are retired and must not be reused. They belonged
 to a formal layer of definitions, types and name resolution that this language does not have.
@@ -626,8 +754,11 @@ These are decisions taken here that are cheap to reverse:
   until somebody wants one.
 - Brackets in a type are a `[fix]`: the sketch had no bracket form, which leaves a left-nested
   arrow like `(Nat -> Nat) -> Nat` with no way to be written.
-- Universes are open-ended Sort-levels with explicit syntax; there is no separate unspeakable
-  `$`. An author who wants a higher universe writes `Type<1>`, `Type<2>`, … or `Sort<ℓ>`
+- Universes are open-ended Sort-levels with explicit syntax; there is no unspeakable universe
+  above them. An author who wants a higher universe writes `Type<1>`, `Type<2>`, … or `Sort<ℓ>`.
+  (`$` is now the sigil of an inductive type former, which is a different thing.)
+- There is no level inference anywhere, formers included: `$Vec<0>(Nat, n)`, never bare `Vec`.
+  A family without levels gets its bare spelling because there is nothing to infer.
 - A term line with a misspelt type renders as prose rather than an error, which is the price
   of `Note:` being a sentence (§2).
 - A type error is written into the block rather than stopping the compile, so a note with
@@ -653,12 +784,33 @@ These are decisions taken here that are cheap to reverse:
   derived before the failure would mean a `Deriv` whose type is missing, which is a second
   shape for every consumer of the tree to handle.
 - A term can only be written on one line, since a term line ends with its line.
-- Definitions cannot recurse, and there is no fixed point operator. With types that is no
-  longer only a safety measure: a fixed point operator is not typable in λ2 either, so
-  recursion would have to arrive as an axiom.
-- The system is ECC with Lean-style universes and cumulativity. There is no universe
-  polymorphism, no inductive types, and no tactics — Lean is a reference for the hierarchy
-  only.
+- Definitions cannot recurse, and there is no fixed point operator. Recursion over data
+  arrives through inductive eliminators (`@Nat`, …) and ι, not through a general fixpoint.
+- The system is ECC with Lean-style universes, cumulativity, universe polymorphism, and
+  inductive families with parameters, indices, and strictly positive recursive fields
+  (direct or arrow-recursive / W-types). There are no tactics.
+- A recursor call's derived type is the motive applied to the indices and the major premise,
+  `m i x` with `m` substituted, and the derivation shows it as that redex rather than reducing
+  it, the same as any other dependent application.
+- **Planned: inductives over Prop.** A family in Prop (or in a `Sort<u>` that may be Prop)
+  currently eliminates only into Prop. Planned on top of that:
+  - *subsingleton elimination*: large elimination for a Prop family with at most one
+    constructor, each of whose fields is itself a proof or appears in the result indices —
+    `Eq` (so transport into `Type` works), `And`, `True`, `False`, `Acc`;
+  - *definitional proof irrelevance*: any two proofs of one proposition convert. With it,
+    large elimination from a family with two or more constructors, such as `Or`, stays
+    disallowed for good: it would let a function tell apart two proofs that convert;
+  - nested inductives (`$List $Tree` as a field type) and mutual inductives, both of which
+    `S043` refuses today;
+  - structures with named projections, rather than going through the recursor.
+
+  Elimination from Prop is restricted because Prop is impredicative and meant to be
+  proof-irrelevant: if a proof of `A ∨ B` could be inspected to produce a `Nat`, or a `Type`,
+  then which proof you held would be observable: that contradicts proof irrelevance, rules
+  out erasing proofs, and combined with impredicativity is known to be inconsistent
+  (Coquand's paradox for large elimination of impredicative sums). Subsingletons are safe
+  because there is only ever one way their proof could have been built, so inspecting it
+  reveals nothing.
 - A `&` whose body never uses what it binds is printed as an arrow. The binder is still in
   the node (as `_`), so α-equality and conversion treat `Nat -> B` and `&x : Nat B` as one.
 - A constant is the name rule plus weight, so a one-letter constant is a bold italic letter

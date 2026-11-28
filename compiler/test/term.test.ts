@@ -13,6 +13,9 @@ import {
   conv,
   form,
   lam,
+  levelLeq,
+  levelNeverZero,
+  lvl,
   reduceOnce,
   sameTerm,
   showLevels,
@@ -24,6 +27,7 @@ import {
   weakOnce,
   TYPE0,
   type Delta,
+  type Level,
   type Term,
   type Type,
 } from '../scroll/term';
@@ -320,7 +324,9 @@ test('a well-typed term cannot diverge, but it can still grow, which the browser
 
 const blocks = (src: string): Block[] => parseScroll(src).blocks;
 const kinds = (src: string) => blocks(src).map((b) => b.kind);
-const PRE = '@Nat : Type<0>\n\n@zero : Nat\n\n@succ : Nat -> Nat\n\n';
+const PRE = '$Nat : Type<0>\n  @Nat.zero : $Nat\n  @Nat.succ : $Nat -> $Nat\n\n';
+/** `Nat` as PRE declares it: the type former, a constant under `$Nat`. */
+const NI = con('$Nat', []);
 
 const broken = (src: string, code: string) =>
   assert.throws(() => parseScroll(src), (e: { code?: string }) => e.code === code, src);
@@ -331,7 +337,9 @@ function lastTerm(src: string): Extract<Block, { kind: 'term' }> {
   const walk = (bs: Block[]) => {
     for (const b of bs) {
       if (b.kind === 'term') found.push(b);
-      if (b.kind === 'heading' || b.kind === 'quote' || b.kind === 'defn') walk(b.children);
+      if (b.kind === 'heading' || b.kind === 'quote' || b.kind === 'defn' || b.kind === 'inductive') {
+        walk(b.children);
+      }
       if (b.kind === 'list') for (const it of b.items) walk(it.children);
     }
   };
@@ -340,9 +348,9 @@ function lastTerm(src: string): Extract<Block, { kind: 'term' }> {
 }
 
 test('a line opening with = is a term block, with nothing in its context', () => {
-  const b = lastTerm(`${PRE}= @zero()\n`);
+  const b = lastTerm(`${PRE}= @Nat.zero()\n`);
   assert.deepEqual(b.params, []);
-  assert.equal(show(b.term), '@zero()');
+  assert.equal(show(b.term), '@Nat.zero()');
 });
 
 test('params in front of the = are the types of the free variables, and Γ at the root', () => {
@@ -364,7 +372,8 @@ test('a name cannot be given a type twice on one line', () => {
 });
 
 test('a term is not prose, so it ends the run it lands in rather than joining it', () => {
-  assert.deepEqual(kinds(`${PRE}one\ntwo\n= @zero()\nthree\nfour\n`).slice(3), [
+  // PRE is one inductive block; then two prose lines, a term, and two more prose lines.
+  assert.deepEqual(kinds(`${PRE}one\ntwo\n= @Nat.zero()\nthree\nfour\n`).slice(1), [
     'list',
     'term',
     'list',
@@ -372,13 +381,13 @@ test('a term is not prose, so it ends the run it lands in rather than joining it
 });
 
 test('a term ends with its line, so nothing under it can be its body', () => {
-  broken(`${PRE}= @zero()\n  more\n`, E.UNEXPECTED_INDENT);
+  broken(`${PRE}= @Nat.zero()\n  more\n`, E.UNEXPECTED_INDENT);
 });
 
 test('a word followed by a colon is ordinary prose, not a term line that went wrong', () => {
   assert.deepEqual(kinds('Note: 2 + 2 = 4 is a fact.\n'), ['line']);
   // The type is not one anything declared, so the line was never a term line to begin with.
-  assert.deepEqual(kinds(`${PRE}x : Blah = x\n`).slice(3), ['line']);
+  assert.deepEqual(kinds(`${PRE}x : Blah = x\n`).slice(1), ['line']);
 });
 
 test('an escaped equals is prose, which is how a line can start with one', () => {
@@ -391,7 +400,7 @@ test('a name with a type and a term line below it is a descriptive definition', 
   const [b] = blocks(`${PRE}@Twice : Nat\n  f : Nat -> Nat, x : Nat = f (f x)\n`).slice(-1);
   assert.equal(b.kind, 'defn');
   if (b.kind !== 'defn') return;
-  assert.deepEqual(b.declared, N);
+  assert.deepEqual(b.declared, NI);
   assert.deepEqual(
     b.params.map((p) => p.name),
     ['f', 'x'],
@@ -405,12 +414,12 @@ test('a name with a type and no term line is an axiom, which is nullary and neve
   if (b.kind !== 'defn') return;
   assert.deepEqual(b.params, []);
   assert.equal(b.body, undefined);
-  assert.equal(reduceOnce(con('zero', []), { zero: { sort: 'term', type: N, params: [] } }), undefined);
+  assert.equal(reduceOnce(con('zero', []), { zero: { type: N, params: [], levels: [] } }), undefined);
 });
 
 test('an axiom gets its arrows from its own type, which is what applies it', () => {
-  const b = lastTerm(`${PRE}= @succ() @zero()\n`);
-  assert.equal(show(b.term), '@succ() @zero()');
+  const b = lastTerm(`${PRE}= @Nat.succ() @Nat.zero()\n`);
+  assert.equal(show(b.term), '@Nat.succ() @Nat.zero()');
 });
 
 test('": Type<0>" declares a base type, and a type is not something a term defines', () => {
@@ -420,11 +429,9 @@ test('": Type<0>" declares a base type, and a type is not something a term defin
   broken('@Nat : Type<0>\n\n= @Nat()\n', E.WRONG_SORT);
 });
 
-test('a definition with no type on it is ill-formed, so it never reaches the context', () => {
-  const src = '@Loose\n  Described, but with no type written for it.\n';
-  const [b] = blocks(src).slice(-1);
-  assert.equal(b.kind === 'defn' && b.declared, undefined);
-  broken(`${src}\n= @Loose()\n`, E.UNKNOWN_CONSTANT);
+test('a definition head must carry a type', () => {
+  broken('@Loose\n  Described, but with no type written for it.\n', E.BAD_DEFINITION);
+  broken('@Loose<u>\n  Still needs a type.\n', E.BAD_DEFINITION);
 });
 
 test('a definition head is the name and its type, and nothing else belongs on it', () => {
@@ -464,7 +471,7 @@ function derive(src: string, limit = 12): string[] {
 }
 
 test('a call unfolds to the right-hand side with the arguments put in', () => {
-  assert.deepEqual(derive(`${ID}= @Id(@zero())\n`), ['@Id(@zero())', '@zero()']);
+  assert.deepEqual(derive(`${ID}= @Id(@Nat.zero())\n`), ['@Id(@Nat.zero())', '@Nat.zero()']);
 });
 
 test('a constant takes its arguments all at once, not one after another', () => {
@@ -496,26 +503,26 @@ test('an axiom has no body, so it is inert and its arguments reduce instead', ()
 // ---- the delta context ------------------------------------------------------------------
 
 test('a definition is visible to what follows it, and to what is nested in that', () => {
-  assert.deepEqual(derive(`${ID}Section\n  = @Id(@zero())\n`), ['@Id(@zero())', '@zero()']);
+  assert.deepEqual(derive(`${ID}Section\n  = @Id(@Nat.zero())\n`), ['@Id(@Nat.zero())', '@Nat.zero()']);
 });
 
 test('a definition is not visible before itself, which is what rules recursion out', () => {
-  broken(`${PRE}= @Id(@zero())\n\n@Id : Nat\n  x : Nat = x\n`, E.UNKNOWN_CONSTANT);
+  broken(`${PRE}= @Id(@Nat.zero())\n\n@Id : Nat\n  x : Nat = x\n`, E.UNKNOWN_CONSTANT);
   broken(`${PRE}@Loop : Nat\n  x : Nat = @Loop(x)\n`, E.UNKNOWN_CONSTANT);
 });
 
 test('what a body defines stays in the body', () => {
-  broken(`${PRE}Section\n  @Id : Nat\n    x : Nat = x\n\n= @Id(@zero())\n`, E.UNKNOWN_CONSTANT);
+  broken(`${PRE}Section\n  @Id : Nat\n    x : Nat = x\n\n= @Id(@Nat.zero())\n`, E.UNKNOWN_CONSTANT);
 });
 
 test('a call has to be given as many arguments as the definition took params', () => {
-  broken(`${ID}= @Id(@zero(), @zero())\n`, E.BAD_ARITY);
+  broken(`${ID}= @Id(@Nat.zero(), @Nat.zero())\n`, E.BAD_ARITY);
   broken(`${ID}= @Id()\n`, E.BAD_ARITY);
-  broken(`${PRE}= @zero(@zero())\n`, E.BAD_ARITY);
+  broken(`${PRE}= @Nat.zero(@Nat.zero())\n`, E.BAD_ARITY);
 });
 
 test('a name in a term is a call, so it needs the brackets that make it one', () => {
-  broken(`${PRE}= @zero\n`, E.CALL_NEEDS_ARGS);
+  broken(`${PRE}= @Nat.zero\n`, E.CALL_NEEDS_ARGS);
 });
 
 test('prose can mention a constant that nothing defines, because prose only mentions it', () => {
@@ -523,15 +530,16 @@ test('prose can mention a constant that nothing defines, because prose only ment
 });
 
 test('a term block carries the definitions it reaches, and only those', () => {
-  const src = `${PRE}@A : Nat\n  x : Nat = x\n\n@B : Nat\n  x : Nat = @A(x)\n\n@C : Nat\n  x : Nat = x\n\n= @B(@zero())\n`;
-  // `Nat` comes with them: the browser checks what it reduces, and that needs their types.
-  assert.deepEqual(Object.keys(lastTerm(src).delta).sort(), ['A', 'B', 'Nat', 'zero']);
+  const src = `${PRE}@A : Nat\n  x : Nat = x\n\n@B : Nat\n  x : Nat = @A(x)\n\n@C : Nat\n  x : Nat = x\n\n= @B(@Nat.zero())\n`;
+  // `$Nat` comes with them: the browser checks what it reduces, and that needs their types.
+  // The recursor `Nat` is not reached, since nothing calls it, and so neither is `Nat.succ`.
+  assert.deepEqual(Object.keys(lastTerm(src).delta).sort(), ['$Nat', 'A', 'B', 'Nat.zero']);
 });
 
 test('a term line in a definition is handed the type that definition declared', () => {
   const src = `${PRE}@Twice : Nat\n  f : Nat -> Nat, x : Nat = f (f x)\n`;
-  assert.deepEqual(lastTerm(src).expect, N);
-  assert.equal(lastTerm(`${PRE}= @zero()\n`).expect, undefined);
+  assert.deepEqual(lastTerm(src).expect, NI);
+  assert.equal(lastTerm(`${PRE}= @Nat.zero()\n`).expect, undefined);
 });
 
 // ---- rendering --------------------------------------------------------------------------
@@ -579,6 +587,45 @@ test('only the brackets that change the reading survive', () => {
 
 test('a call is self-delimiting, so it is set without brackets around it', () => {
   assert.equal(texOfTerm(app(con('Fst', [v('x'), v('y')]), v('z'))), '\\textbf{Fst}(x,\\,y)\\,z');
+});
+
+// ---- universe levels ---------------------------------------------------------------------
+
+const u: Level = { l: 'param', name: 'u' };
+const w: Level = { l: 'param', name: 'w' };
+const plus = (base: Level, n: number): Level => ({ l: 'add', base, n });
+const max = (a: Level, b: Level): Level => ({ l: 'max', a, b });
+
+test('levelLeq decides ≤ structurally, and conservatively where parameters are involved', () => {
+  assert.ok(levelLeq(lvl(1), lvl(2)) && !levelLeq(lvl(2), lvl(1)));
+  assert.ok(levelLeq(u, u));
+  // A numeral below an offset: 1 ≤ u+1, but 2 ≤ u+1 does not hold at u = 0.
+  assert.ok(levelLeq(lvl(1), plus(u, 1)));
+  assert.ok(!levelLeq(lvl(2), plus(u, 1)));
+  // The same base, offsets compared.
+  assert.ok(levelLeq(plus(u, 1), plus(u, 2)));
+  assert.ok(!levelLeq(plus(u, 2), plus(u, 1)));
+  assert.ok(levelLeq(u, plus(u, 1)));
+  assert.ok(!levelLeq(plus(u, 1), u));
+  // Below either side of a max; a max below when both sides are.
+  assert.ok(levelLeq(u, max(w, u)));
+  assert.ok(levelLeq(max(u, lvl(1)), max(plus(u, 1), lvl(1))));
+  assert.ok(!levelLeq(max(u, w), u));
+  // Zero is below everything; nothing else is below an unrelated parameter.
+  assert.ok(levelLeq(lvl(0), u));
+  assert.ok(!levelLeq(lvl(1), u));
+  assert.ok(!levelLeq(u, w));
+});
+
+test('levelNeverZero says which Sort-levels are certainly a Type', () => {
+  assert.ok(levelNeverZero(lvl(1)));
+  assert.ok(!levelNeverZero(lvl(0)));
+  assert.ok(!levelNeverZero(u));
+  assert.ok(levelNeverZero(plus(u, 1)));
+  assert.ok(levelNeverZero(max(u, lvl(1))));
+  assert.ok(!levelNeverZero(max(u, w)));
+  assert.ok(levelNeverZero({ l: 'imax', a: u, b: lvl(1) }));
+  assert.ok(!levelNeverZero({ l: 'imax', a: lvl(1), b: u }));
 });
 
 // ---- weak, form, conv ----------------------------------------------------------------

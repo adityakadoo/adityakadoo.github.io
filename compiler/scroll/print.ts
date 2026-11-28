@@ -8,10 +8,14 @@
  */
 import type { Derived } from './check';
 import {
+  formerSpine,
   isArrow,
+  isFormer,
+  showFormer,
   showLevels,
   showSort,
   showTerm,
+  spineArgPath,
   type Param,
   type Path,
   type Term,
@@ -66,11 +70,19 @@ export function showRaw(t: Term, prec = 0, d?: Display, path: Path = []): string
     case 'var':
       return t.name;
     case 'const': {
+      if (isFormer(t.name)) return showFormer(t);
       if (t.args.length === 0 && t.levels.length === 0 && d?.known.has(t.name)) return t.name;
       return `@${t.name}${showLevels(t.levels)}(${t.args.map((a, i) => showRaw(a, 0, d, down(i))).join(', ')})`;
     }
-    case 'app':
+    case 'app': {
+      const spine = formerSpine(t);
+      const arity = spine ? d?.arities?.get(spine.head.name) : undefined;
+      if (spine && (arity === undefined || spine.args.length === arity)) {
+        const n = spine.args.length;
+        return `${showFormer(spine.head)}(${spine.args.map((a, k) => showRaw(a, 0, d, spineArgPath(path, k, n))).join(', ')})`;
+      }
       return wrap(`${showRaw(t.fn, 2, d, down(0))} ${showRaw(t.arg, 3, d, down(1))}`, 2);
+    }
     case 'lam': {
       const ann = d?.bare.has(path.join('.')) ? '' : ` : ${showRaw(t.type, 1, bareless(d))}`;
       return wrap(`\\${t.param}${ann} ${showRaw(t.body, 0, d, down(0))}`, 0);
@@ -102,6 +114,10 @@ export function htmlRaw(t: Term, prec = 0, d?: Display, path: Path = []): string
       out = esc(t.name);
       break;
     case 'const': {
+      if (isFormer(t.name)) {
+        out = esc(showFormer(t));
+        break;
+      }
       if (t.args.length === 0 && t.levels.length === 0 && d?.known.has(t.name)) {
         out = esc(t.name);
         break;
@@ -109,9 +125,17 @@ export function htmlRaw(t: Term, prec = 0, d?: Display, path: Path = []): string
       out = `@${esc(t.name)}${esc(showLevels(t.levels))}(${t.args.map((a, i) => htmlRaw(a, 0, d, down(i))).join(', ')})`;
       break;
     }
-    case 'app':
+    case 'app': {
+      const spine = formerSpine(t);
+      const arity = spine ? d?.arities?.get(spine.head.name) : undefined;
+      if (spine && (arity === undefined || spine.args.length === arity)) {
+        const n = spine.args.length;
+        out = `${esc(showFormer(spine.head))}(${spine.args.map((a, k) => htmlRaw(a, 0, d, spineArgPath(path, k, n))).join(', ')})`;
+        break;
+      }
       out = wrap(`${htmlRaw(t.fn, 2, d, down(0))} ${htmlRaw(t.arg, 3, d, down(1))}`, 2);
       break;
+    }
     case 'lam': {
       const ann = d?.bare.has(path.join('.')) ? '' : ` : ${htmlRaw(t.type, 1, bareless(d))}`;
       const head = markAnnHtml(`${esc(t.param)}${ann}`, path, d);
@@ -132,19 +156,19 @@ export function htmlRaw(t: Term, prec = 0, d?: Display, path: Path = []): string
   return markHtml(out, path, d);
 }
 
-const showRawParam = (p: Param) => `${p.name} : ${showRaw(p.type)}`;
+const showRawParam = (p: Param, d?: Display) => `${p.name} : ${showRaw(p.type, 0, bareless(d))}`;
 
 export function showRawDerived(step: Derived, d: Display): string {
   switch (step.k) {
     case 'ctx':
-      return `${ruleOf('var')} ${step.ctx.map(showRawParam).join(', ')}`;
+      return `${ruleOf('var')} ${step.ctx.map((p) => showRawParam(p, d)).join(', ')}`;
     case 'bind':
-      return `${ruleOf('var')} ${showRawParam(step.param)}`;
+      return `${ruleOf('var')} ${showRawParam(step.param, d)}`;
     case 'typed':
       // The left marks the term; the reason only needs the type. (var) keeps `x : σ` above.
-      return `${ruleOf(step.rule)} ${showRaw(step.type)}`;
+      return `${ruleOf(step.rule)} ${showRaw(step.type, 0, bareless(d))}`;
     case 'done':
-      return showRaw(step.type);
+      return showRaw(step.type, 0, bareless(d));
   }
 }
 
@@ -191,12 +215,22 @@ export function showCode(t: Term, prec = 0, d?: Display, path: Path = []): strin
     case 'var':
       return t.name;
     case 'const': {
+      // The code reading drops sigils, a former's `$` with the rest: `Vec<u>`, `Nat`.
+      if (isFormer(t.name)) return `${t.name.slice(1)}${showLevels(t.levels)}`;
       if (t.args.length === 0 && t.levels.length === 0 && d?.known.has(t.name)) return t.name;
       return `${t.name}${showLevels(t.levels)}(${t.args.map((a, i) => showCode(a, 0, d, down(i))).join(', ')})`;
     }
-    case 'app':
+    case 'app': {
+      const spine = formerSpine(t);
+      const arity = spine ? d?.arities?.get(spine.head.name) : undefined;
+      if (spine && (arity === undefined || spine.args.length === arity)) {
+        const n = spine.args.length;
+        const head = `${spine.head.name.slice(1)}${showLevels(spine.head.levels)}`;
+        return `${head}(${spine.args.map((a, k) => showCode(a, 0, d, spineArgPath(path, k, n))).join(', ')})`;
+      }
       // Juxtaposition becomes a call: `f x y` is `f(x)(y)`, left-associative as before.
       return wrap(`${showCode(t.fn, 2, d, down(0))}(${showCode(t.arg, 0, d, down(1))})`, 2);
+    }
     case 'lam': {
       const body = `{ ${showCode(t.body, 0, d, down(0))} }`;
       if (d?.bare.has(path.join('.'))) return wrap(`${t.param} => ${body}`, 0);
@@ -231,6 +265,10 @@ export function htmlCode(t: Term, prec = 0, d?: Display, path: Path = []): strin
       out = esc(t.name);
       break;
     case 'const': {
+      if (isFormer(t.name)) {
+        out = esc(`${t.name.slice(1)}${showLevels(t.levels)}`);
+        break;
+      }
       if (t.args.length === 0 && t.levels.length === 0 && d?.known.has(t.name)) {
         out = esc(t.name);
         break;
@@ -238,9 +276,18 @@ export function htmlCode(t: Term, prec = 0, d?: Display, path: Path = []): strin
       out = `${esc(t.name)}${esc(showLevels(t.levels))}(${t.args.map((a, i) => htmlCode(a, 0, d, down(i))).join(', ')})`;
       break;
     }
-    case 'app':
+    case 'app': {
+      const spine = formerSpine(t);
+      const arity = spine ? d?.arities?.get(spine.head.name) : undefined;
+      if (spine && (arity === undefined || spine.args.length === arity)) {
+        const n = spine.args.length;
+        const head = esc(`${spine.head.name.slice(1)}${showLevels(spine.head.levels)}`);
+        out = `${head}(${spine.args.map((a, k) => htmlCode(a, 0, d, spineArgPath(path, k, n))).join(', ')})`;
+        break;
+      }
       out = wrap(`${htmlCode(t.fn, 2, d, down(0))}(${htmlCode(t.arg, 0, d, down(1))})`, 2);
       break;
+    }
     case 'lam': {
       const body = `{ ${htmlCode(t.body, 0, d, down(0))} }`;
       if (d?.bare.has(path.join('.'))) {
@@ -268,18 +315,18 @@ export function htmlCode(t: Term, prec = 0, d?: Display, path: Path = []): strin
   return markHtml(out, path, d);
 }
 
-const showCodeParam = (p: Param) => `${showCode(p.type)} ${p.name}`;
+const showCodeParam = (p: Param, d?: Display) => `${showCode(p.type, 0, bareless(d))} ${p.name}`;
 
 export function showCodeDerived(step: Derived, d: Display): string {
   switch (step.k) {
     case 'ctx':
-      return `// ${ruleOf('var')} ${step.ctx.map(showCodeParam).join(', ')}`;
+      return `// ${ruleOf('var')} ${step.ctx.map((p) => showCodeParam(p, d)).join(', ')}`;
     case 'bind':
-      return `// ${ruleOf('var')} ${showCodeParam(step.param)}`;
+      return `// ${ruleOf('var')} ${showCodeParam(step.param, d)}`;
     case 'typed':
-      return `// ${ruleOf(step.rule)} ${showCode(step.type)}`;
+      return `// ${ruleOf(step.rule)} ${showCode(step.type, 0, bareless(d))}`;
     case 'done':
-      return `// ${showCode(step.type)}`;
+      return `// ${showCode(step.type, 0, bareless(d))}`;
   }
 }
 

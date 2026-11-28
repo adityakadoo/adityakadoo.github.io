@@ -20,9 +20,11 @@
  */
 
 import {
+  arityOf,
   at,
   conv,
   formSort,
+  isFormer,
   isKind,
   isSort,
   leq,
@@ -117,6 +119,8 @@ export interface Line {
   known: ReadonlySet<string>;
   /** Names standing for types, which is the face they are set in. */
   types: ReadonlySet<string>;
+  /** Full arities of inductive type formers (`$I`) in Δ, for printing partial applications. */
+  arities: ReadonlyMap<string, number>;
 }
 
 export interface Trace {
@@ -181,8 +185,9 @@ function typeNames(ctx: Param[], t: Term, delta: Delta, into = new Set<string>()
   };
   walk(t);
   // A name that arrives by unfolding was never written here, so Δ is read as well as the term.
+  // A type former `$I` is a type whatever its levels are, so it is one by its key.
   for (const [name, def] of Object.entries(delta)) {
-    if (isKind(def.type)) into.add(name);
+    if (isFormer(name) || isKind(def.type)) into.add(name);
     walk(def.type);
     if (def.body) walk(def.body);
   }
@@ -224,6 +229,10 @@ export function trace(d: Deriv, delta: Delta): Trace {
   const bare = new Set<string>();
   const known = new Set<string>();
   const types = typeNames(d.ctx, d.term, delta);
+  const arities = new Map<string, number>();
+  for (const [name, def] of Object.entries(delta)) {
+    if (isFormer(name)) arities.set(name, arityOf(def.type));
+  }
   const level = levelOf(d.type);
   let current = d.term;
   let cut = false;
@@ -237,6 +246,7 @@ export function trace(d: Deriv, delta: Delta): Trace {
       bare: new Set(bare),
       known: new Set(known),
       types,
+      arities,
     });
 
   // Always open on the written term, with no focus. Free-variable typings fill the right
@@ -256,8 +266,8 @@ export function trace(d: Deriv, delta: Delta): Trace {
       bare.add(path.join('.'));
     }
     node.premises.forEach((p, i) => {
-      // (conv) concludes about the same term its premise did, so the path does not deepen.
-      visit(p, node.rule === 'conv' ? path : [...path, i], false);
+      // (conv) and (cumul) conclude about the same term their premise did, so the path does not deepen.
+      visit(p, node.rule === 'conv' || node.rule === 'cumul' ? path : [...path, i], false);
     });
 
     // A variable's type came from Γ, and what stands above this derivation belongs to the
@@ -463,18 +473,27 @@ function infer(ctx: Param[], term: Term, delta: Delta): Deriv {
 
     case 'const': {
       const def = delta[term.name];
-      if (!def) return stuck(ctx, term, `"@${term.name}" has no type here`);
+      // A type former is written with its own sigil, so it is named with it.
+      const named = isFormer(term.name) ? term.name : `@${term.name}`;
+      if (!def) return stuck(ctx, term, `"${named}" has no type here`);
       // A definition that does not have the type it declared says nothing about the type of
       // a call to it, so the call is as stuck as the definition is. Reporting it here is what
       // keeps one bad definition from being spent in every term that calls it.
       if (def.faulty) {
-        stuck(ctx, term, `"@${term.name}" does not have the type it declares, so it has none here`);
+        stuck(ctx, term, `"${named}" does not have the type it declares, so it has none here`);
       }
       if (def.levels.length !== term.levels.length) {
         stuck(
           ctx,
           term,
-          `"@${term.name}" takes ${def.levels.length} universe level${def.levels.length === 1 ? '' : 's'}, and was given ${term.levels.length}`,
+          `"${named}" takes ${def.levels.length} universe level${def.levels.length === 1 ? '' : 's'}, and was given ${term.levels.length}`,
+        );
+      }
+      if (def.params.length !== term.args.length) {
+        stuck(
+          ctx,
+          term,
+          `"${named}" takes ${def.params.length} argument${def.params.length === 1 ? '' : 's'}, and was given ${term.args.length}`,
         );
       }
       const levelMap = new Map(def.levels.map((n, i) => [n, term.levels[i]]));
