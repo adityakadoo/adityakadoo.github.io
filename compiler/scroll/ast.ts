@@ -14,7 +14,7 @@
  *
  * The last two are not prose and take no part in any of that. A `term` is a line opening
  * with `=`; it stands alone, owns no body, and ends whatever run it lands in. A `defn` is
- * `@Name(params)` owning a body, which is what puts a constant in scope.
+ * `name_levels<params>: type` with an `= rhs` or a body, which is what puts a constant in scope.
  *
  * Every node keeps the tokens it was written with, so the renderer can reproduce a line
  * exactly, spacing included.
@@ -74,29 +74,36 @@ export interface TermBlock extends Span {
   /** Γ at the root of the derivation. */
   params: Param[];
   /** The type variables the params opened, which the definition's head may also use. */
-  types: Kinds;
+  bound: Kinds;
   /** The type the definition this line defines declared for itself, if it is in one. */
   expect?: Type;
   /** The constants the term can reach, so the page can check and reduce it. */
   delta: Delta;
+  /** `= _`: the line says a definition has nothing to unfold, and there is no term to check. */
+  blank?: true;
 }
 
 /**
- * `@Name<u…> : type`, with or without a body: a definition.
+ * `name<u…, params>: type = rhs`, or with a body in place of the `= rhs`: a definition.
  *
  * Typing on the head is required. With a body holding a term line it is **descriptive** —
  * the line says what the constant is, and its params are what a call has to supply. With no
  * term line it is **axiomatic**: the type is all that is said, the constant never unfolds,
  * and being param-less it is nullary.
  *
- * `@Nat : Type<0>` declares a base type rather than a term. Universe polymorphism is written
+ * `@Nat : Type_0` declares a base type rather than a term. Universe polymorphism is written
  * with explicit level parameters on the head. Prefer `$Nat` for inductives — that registers
  * a type former and a recursor rather than a bare type axiom.
  */
 export interface DefnBlock extends Span {
   kind: 'defn';
   name: string;
-  /** Universe level parameter names from the head; empty when none. */
+  /**
+   * For a constructor or a member of an inductive, that inductive's name: `name` is then the
+   * full `Owner.name`, and the page shows the short one.
+   */
+  owner?: string;
+  /** Universe level parameter names from the head, which a constructor has none of; empty when none. */
   levels: string[];
   /** The type written on the head; always present. */
   declared: Type;
@@ -108,11 +115,12 @@ export interface DefnBlock extends Span {
 }
 
 /**
- * `$Name<u…> (params…)* : indices -> sort` with constructors in the body: an inductive family.
+ * `Name_u…<params>: indices -> sort` with constructors in the body: an inductive family.
  *
- * Three kinds of constant go into Δ: the type former under `$Name` (written `$Name<ℓ>(…)`, or
- * bare `Name` when the family has no levels), each constructor `@Name.ctor` under
- * `Name.ctor`, and the recursor `@Name(…)` under `Name`.
+ * Four kinds of constant go into Δ: the type former under `$Name` (written `Name_ℓ<params, indices>`,
+ * or bare `Name` when the family has neither), each constructor under `Name.ctor` (called
+ * `Name.ctor_ℓ<params>`, fields beside it), each member under `Name.member`, and the recursor under `Name.rec`, which
+ * is called as a member, `x.rec<motive, methods…>`.
  */
 export interface InductiveBlock extends Span {
   kind: 'inductive';
@@ -120,11 +128,11 @@ export interface InductiveBlock extends Span {
   levels: string[];
   /** Telescope of parameters (empty for Nat; one entry for List and Vec). Not indices. */
   params: Param[];
-  /** Everything the head wrote after its colon, e.g. `$Nat -> Type<u>`. */
+  /** Everything the head wrote after its colon, e.g. `$Nat -> Type_u`. */
   typing: Type;
   /** The indices, under the names the recursor binds them with (one for Vec). */
   indices: Param[];
-  /** The sort the family lands in, e.g. `Type<u>`. */
+  /** The sort the family lands in, e.g. `Type_u`. */
   sort: Type;
   ctors: { name: string; type: Type }[];
   /** The recursor as it went into Δ, for a reader who wants its type. */

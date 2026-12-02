@@ -74,7 +74,7 @@ export const E = {
   BAD_TYPE: 'S034',
   /** A base type nothing in scope declares. */
   UNKNOWN_TYPE: 'S035',
-  /** Retired: `*` is no longer a sort token. */
+  /** Retired: `*` is no longer a sort token; between two types it is their product. */
   STAR_IN_TYPE: 'S036',
   /** A free variable in a term line that the params do not give a type to. */
   FREE_VARIABLE: 'S037',
@@ -84,7 +84,7 @@ export const E = {
   DUPLICATE_PARAM: 'S039',
   /** A binder with no type on it, which cannot be inferred because nothing here is. */
   MISSING_TYPE: 'S040',
-  /** A definition whose name is a predefined sort (`Prop`, `Type`, or `Sort`). */
+  /** A definition whose name is a keyword: a sort, `rec`, `Unit`, `Void` or `Prod`. */
   RESERVED_NAME: 'S041',
   /** A constructor whose type does not end in its family at the family's levels and params. */
   BAD_CTOR_RESULT: 'S042',
@@ -92,4 +92,8 @@ export const E = {
   BAD_RECURSIVE_OCCURRENCE: 'S043',
   /** A constructor field living in a universe above the family's own. */
   CTOR_UNIVERSE: 'S044',
+  /** A member call `x.name(...)` on something with no known type, or a type with no such member. */
+  NO_MEMBER: 'S045',
+  /** A constructor's short name that two families both have, so it has to be written in full. */
+  AMBIGUOUS_CONSTRUCTOR: 'S046',
 } as const;

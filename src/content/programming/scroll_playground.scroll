@@ -20,18 +20,18 @@ Sigils
 
   \@name names a constant: @name
   \#name underlines it: #name
-  \\name is a binder in a term, and in prose it follows the term view — maths, code, or raw with the sigil: \n
-  \&name is a binder in a type, and in prose it highlights the name: &X
+  \\name names a variable, and in prose it follows the term view — maths, code, or raw with the sigil: \n
+  \&name highlights a name in prose: &X
 
-  A constant is the same thing wherever it is written. In a term it is called, so it carries the brackets of its arguments; in prose it is only the name of one. Either way it is set bold, in a definition head and in a call as much as in a sentence. The \& sigil in prose marks a phrase with a translucent red box rather than quoting it as code; raw mode keeps every sigil visible.
+  A constant is the same thing wherever it is written. In a term it is its name alone, with its arguments in angle brackets after it when it takes any, and the sigils are for prose alone; in prose it is only the name of one. Either way it is set bold, in a definition head and in a call as much as in a sentence. The \& sigil in prose marks a phrase with a translucent red box rather than quoting it as code; raw mode keeps every sigil visible.
 
   A sigil with no name touching it is plain text, so a lone @, # or & is just itself.
 
   A backslash before any character that cannot start a name writes that character literally. So \@, \#, \&, \(, \: and \\ are ordinary text, which is how the four lines above were typed.
 
-  Six more characters are structural rather than naming, because a term and its types need them: \( and \) bracket part of either, a comma separates arguments and params, a \: opens a type, an arrow builds one, a \= divides a term line from the params in front of it, and \< \> \+ write universe levels. Universes are written Prop, Type\<ℓ\>, and Sort\<ℓ\> rather than as marks. In prose the marks print as themselves, so (brackets), a comma, a colon, an arrow -> and a = all need no escape.
+  A handful of characters are structural rather than naming, because a term and its types need them: \( and \) bracket part of either, a comma separates the items of a call and the params of a head, a \: ends the name a definition gives, an arrow builds a type, a \= divides a definition from what it stands for, a fat arrow => builds a function, and an underscore, \< \> and \+ write universe levels and the params of a call. Universes are written Prop, Type_ℓ and Sort_ℓ rather than as marks. In prose the marks print as themselves, so (brackets), a comma, a colon, an arrow -> and a = all need no escape.
 
-  There is no emphasis character. The colon used to be one and now opens a type instead.
+  There is no emphasis character. The colon used to be one and now ends the name of a definition instead.
 
   How a name is set
     How a name is set depends only on what the name looks like.
@@ -39,7 +39,7 @@ Sigils
     one character is an italic variable, so \l_1 is \l_1
     anything else is upright text, so \lamb_1 is \lamb_1
 
-    Everything after the first underscore is a subscript, set by the same rules. That is not only for looks: when reduction has to rename a binder it counts up from the name it came from, so an \x that had to move out of the way becomes \x_1.
+    Trailing digits are a subscript, and in prose so is everything after the first underscore, set by the same rules. That is not only for looks: when reduction has to rename a binder it counts up from the name it came from, so an \x that had to move out of the way becomes \x1.
 
     A single character is never looked up as a command. \P is a command in LaTeX, but a variable called \P is far more likely than a pilcrow.
 
@@ -48,7 +48,7 @@ Sigils
     Symbols in prose
       There is a third rule, and it is the reason the \\ sigil exists: a name written \\like_this in prose, whose base is a command LaTeX knows, is set as the symbol that command stands for. So \lambda_1 is \lambda_1 and \epsilon is \epsilon.
 
-      That rule applies in prose and nowhere else. A name inside a term or a type is a name somebody declared or bound, and it comes back spelt the way it was written — which is why the constant @Nat.succ below is the word succ and not the ≻ that \\succ would give in a sentence. Asking for a symbol and using a name are two different things, and the sigil is what tells them apart.
+      That rule applies in prose and nowhere else. A name inside a term or a type is a name somebody declared or bound, and it comes back spelt the way it was written — which is why the constant @Nat.succ above is the word succ and not the ≻ that \\succ would give in a sentence. Asking for a symbol and using a name are two different things, and the sigil is what tells them apart.
 
 Structure comes from indentation
   A body is whatever is indented two spaces below a line, starting on the very next line.
@@ -90,27 +90,22 @@ Structure comes from indentation
     Indentation is two spaces per level. A tab, an odd number of spaces, or a jump of more than one level at once is an error, and so is a term that does not parse. Nothing else can be one, because every other character is either a sigil with a name touching it or plain text.
 
 Types and terms
-  Nothing anywhere is inferred. Every binder, every free variable and every constant carries the type written for it, which is why a term line below begins by giving its free variables types.
+  Nothing anywhere is inferred. Every binder, every free variable and every constant carries the type written for it, which is why a definition below gives each of its params a type.
 
-  A type is a declared name, an arrow between two types, a \& over one of either, or a universe (Prop, Type\<ℓ\>, or Sort\<ℓ\>). An inductive \$Name declares three kinds of constant: the type former \$Name, its constructors @Name.ctor, and the recursor @Name. A family with no universe levels may write its former bare, as Nat.
+  A term is a name, a universe (Prop, Type_ℓ, or Sort_ℓ), brackets, a call, a binder or an arrow, a product, a tuple or the unit, or a member call on one of those. A name carries no sigil in a term: what it means is settled by what is in scope, a bound variable first, then a definition, then the type former of an inductive. An inductive Name declares four kinds of constant: the type former Name, its constructors Name.ctor, its members Name.member, and the recursor Name.rec. A family with no universe levels is written by its name alone, as Nat.
 
-  $Nat : Type<0>
-    The natural numbers, as a non-indexed inductive. Bare Nat is the type; @Nat is the recursor; @Nat.zero and @Nat.succ are the constructors.
+  Nat: Type_0
+    The natural numbers, as a non-indexed inductive. Nat is the type; Nat.rec is the recursor; Nat.zero and Nat.succ are the constructors, and Nat.add is a member.
 
-    @Nat.zero : $Nat
+    zero: Nat = _
 
-    @Nat.succ : $Nat -> $Nat
-      One more than its argument.
+    succ: Nat -> Nat = _
 
-  @two : Nat
-    Two, which is one more than one more than none.
+    add: Nat -> Nat -> Nat = (x: Nat) => (y: Nat) => x.rec<Nat => Nat, y, (k: Nat) => (ih: Nat) => succ ih>
 
-    = @Nat.succ() (@Nat.succ() @Nat.zero())
+  two: Nat = succ (succ zero)
 
-  @twice : Nat
-    A function applied to an argument, and then to that.
-
-    f : Nat -> Nat, x : Nat = f (f x)
+  twice<f: Nat -> Nat, x: Nat>: Nat = f (f x)
 
   Everything below is written with those in scope, which is the scope rule at work: a definition is visible to what follows it and to everything nested inside that. Had they been declared inside one of the sections below, the others could not have used them.
 
@@ -119,88 +114,114 @@ Types and terms
 
     A name nothing declares is not a type, so a misspelt one is caught rather than quietly believed. A universe stands on its own as a sort, and as the thing a binder abstracts over.
 
-    A \& is one binder covering two things, and which it is depends on what follows the colon. Over a term it is the arrow it was always a way of writing — \&x \: \Nat \Nat is \Nat -> \Nat, and the name is dead, because a type is built out of type names and \x is not one. Over a type it is a \Pi, and there the name is live. Both halves run as far right as they can, so neither needs a bracket to say where it ends.
+    A binder is a name and its type in brackets, followed by an arrow, and what is built depends on what the type is. Over a term type it is the arrow it was always a way of writing — (x: Nat) -> Nat is \Nat -> \Nat, and the name is dead, because a type is built out of type names and \x is not one. Over a universe it is a \Pi, and there the name is live, as in (X: Type_0) -> X -> X. Both halves run as far right as they can, so neither needs a bracket to say where it ends. With no name to bind, the brackets go too: Nat -> Nat.
+
+  Built-ins
+    Unit, Void, Prod, Sum, Sigma, True and False come with the language. They are keywords, like Prop, Type, Sort and rec, so nothing else may be called any of them, and each is set in a face of its own wherever it stands as one.
+
+    The product of two types is written \Nat*\Nat, the sum \Nat+\Nat, and a dependent pair (x: \Nat)*\Nat. Tuples (a, b, c) and the unit () are as before. Cases on a sum are written with a bar: (a: \Nat) => a | (b: \Nat) => b. True.true is true, and Void.absurd (also on False) eliminates into any sort.
+
+    = (zero, succ zero, ())
+
+    = (p: Nat*Nat*Unit_0) => (p.2, p.0, p.1)
+
+    = inl<Nat, Nat> zero
+
+    = (a: Nat) => a | (b: Nat) => succ b
+
+    = (n: Nat) => (n: Nat, succ n)
+
+    = (x: False) => x.absurd<Nat>
 
   Definitions
-    A name with a type after it defines a constant. What else is written decides which of three kinds it is.
+    There is one kind of definition, and it is written as a name, its params, a colon and a type, and then what the name stands for: name_levels<params>: type = term. Everything but the name and the type is optional, and what is there decides what it is. The universe levels follow the name after an underscore, and the params go in the angle brackets after them, a name and a type for each, as in id_u<A: Sort_u>: A -> A. A level that a param's type mentions may be left out of that list, since a call reads it off the args: Prod<a: Type_u, b: Type_v>: Type_max<u,v> declares none, and Prod<Nat, Nat> is at the levels of Nat. A level that only the type after the colon mentions has to be declared, as in Box_u: Type_u. Names are letters and digits only, so an underscore always starts a list of levels.
 
-    A descriptive definition says what the constant is. Its body holds the prose describing it and exactly one term line, and that term line is the right-hand side. @two and @twice above are both descriptive.
+    A definition with a term after its equals sign is a constant, as two and twice above are. Its type is the type of the term, rather than of the constant as a function, so twice is called with its two params and has type \Nat.
 
-    An axiomatic definition says only the type. There is no term line, so nothing says what the constant is and it never unfolds, which is the point of declaring one. Constructors of an inductive are axioms of that shape: @Nat.zero and @Nat.succ never unfold, while @Nat reduces by ι.
+    A definition with an equals sign and a lone underscore is an axiom. Nothing says what it is and it never unfolds, which is the point of declaring one. An underscore is the one thing that stands for a missing definition, and so it is not a name.
 
-    An inductive $Name is the fourth kind: it declares a type former, constructors, and a recursor. Bare Nat is the type; @Nat is the recursor — there is no .rec.
+    A constant may be written without its equals sign, with a body below it instead. The body holds prose and one line of its own, which is just "= term" or "= _". That is the way to give a constant a few words of explanation, and it is the only kind of body a constant has.
+
+    The body below a definition whose type ends in a universe may hold more definitions, each on one line. Those with "= _" are the constructors of an inductive, and the compiler finds the family, checks positivity and universes, and makes the recursor as Nat.rec, which reduces by ι. Those with a term are its members. Nothing nests any deeper than that. The word rec is reserved, so nothing else may be called that.
 
     Params and arity
-      A descriptive definition takes its params from its term line rather than from its head, and the type in its head is the type of the body rather than of the constant as a function. So @twice, whose term line is
+      A definition takes its params from its head, and the type after the colon is the type of the body rather than of the constant as a function. So twice, defined as
 
-      f : Nat -> Nat, x : Nat = f (f x)
+      twice<f: Nat -> Nat, x: Nat>: Nat = f (f x)
 
-      is called with two arguments and has type \Nat rather than \(\Nat -> \Nat) -> \Nat -> \Nat.
+      is called with two arguments and has type \Nat rather than \(\Nat -> \Nat) -> \Nat -> \Nat. There are two ways to call something. A constant or a type former takes the levels it declares after an underscore and its params in angle brackets, both straight after its name, as in id_1 and twice<f, x>. Everything else, a lambda, a constructor and a member, is applied by writing its argument beside it, with a space.
 
-      = @twice(@Nat.succ(), @Nat.zero())
+      = twice<(n: Nat) => succ n, zero>
 
-      A nullary axiom has no term line and therefore no params, so it is always called with none, and its arrows are what apply it. That is why @Nat.succ is written @Nat.succ() and then given its argument by juxtaposition.
+      A constructor is applied to its fields like any function: succ two calls Nat.succ, and zero has none so it stands alone. Neither needs the family's name in front of it while only one family has a constructor of that name; where two families do, the full name Nat.succ settles it. A family with params says them once, as in Vec.cons<Nat>, and the fields follow beside it; its levels are read off them.
 
-      = @Nat.succ() @two()
+      = succ two
+
+      A call to a definition gives it exactly its levels and params, so what is left over is applied beside it, and a call of a call is the same thing written two ways.
+
+    Members
+      A definition with a term in the body of an inductive is a member of it, and Nat.add above is one. Its type has to take the family as its first param, and it is reached by its full name, or by a member call on anything of the type it is a member of, as in x.add y, with the receiver in the first place of its type and the rest of its arguments beside the call. A member of its own levels and params writes them after its name, as in x.name_v<A>.
+
+      = (a: Nat) => (b: Nat) => a.add b
+
+      The member is never named as a constant, only called on a receiver. What is before the dot has to be something whose type was written: a bound variable, a call, or the result of another member call, so calls chain. A family with params and levels works the same way, the receiver's type supplying them, and so does a constructor, as in a.succ.
+
+      = (a: Nat) => (a.add a).add zero
+
+      The recursor is called the same way, with the receiver standing as the major premise: x.rec<motive, methods> takes the motive and a method for each constructor in its angle brackets. The motive's universe level is read off the motive, so it is not written. The family's params and indices are read off the type of the receiver.
 
     What is in scope
-      A definition is visible to everything after it in the scope it was written in, and to everything nested inside that. It is not visible before itself, which is what rules recursion out, and what a body defines stays in that body.
+      A definition is visible to everything after it in the scope it was written in, and to everything nested inside that. It is not visible before itself, which is what rules recursion out, and what a body defines stays in that body, reachable only as Owner.name.
 
-      Calling a name that nothing in scope defines is an error, and so is giving a call the wrong number of arguments. Both are errors only in a term line; prose may mention @Anything at all, because prose only ever mentions it.
+      Calling a name that nothing in scope defines is an error, and so is giving a call fewer arguments than the definition has params. Both are errors only in a term line; prose may mention anything at all, because prose only ever mentions it.
 
-      A definition head must carry a type. A bare @Name in prose is only a mention; @Name with a body or levels but no \: type is an error.
+      A line with a colon in it is a definition only if what stands after the colon is a type, and either an equals sign follows it or there is a body below. Otherwise it is a sentence, which is why a note like this one can have a colon in it.
 
   Terms
-    A term line is the types of its free variables, then a \=, then a term of the simply typed lambda calculus.
+    A term line is an equals sign and a term of the simply typed lambda calculus. It has no params of its own, and no free variables, so everything in it is a binder, a constant, or a constructor.
 
-    f : Nat -> Nat, x : Nat = f (f x)
+    = (f: Nat -> Nat) => (x: Nat) => f (f x)
 
-    Every free variable has to appear in those params, because there is nowhere else a type for one could come from. A term is names, brackets, application, binders and calls, and nothing else. A space between two names is application, which associates to the left. A binder's body is the rest of its term, running as far right as it can, so bracketing is the only way to stop it.
+    A term is names, brackets, calls, binders and members, and nothing else. A lambda is applied by writing two terms side by side, as in f x, which groups to the left. A constant or an inductive's type former is called with a name, its levels after an underscore and its params in angle brackets, all touching, as in id_1 and Vec<Nat, n>, and a constructor or a member is applied beside its name like a function, as in succ x and x.add y. A binder is a name and its type in brackets, and an arrow: (x: T) => body is a lambda and (x: T) -> B is a \Pi. A binder's body is the rest of its term, running as far right as it can, so bracketing is the only way to stop it.
 
-    = \f : Nat -> Nat \x : Nat f (f x)
-
-    A binder carries the type of the name it binds, and that type is greedy too, so the body starts where the type stops.
+    A binder carries the type of the name it binds, and that type is a term of its own, so the body starts after the brackets.
 
     A term is not prose. It joins no run, so it never becomes a list item, and it ends with its line, so nothing indented under it can be its body.
 
     Typing and reduction
       A term block is worked out when the page is built, and nothing in it moves afterwards. It is two columns: the term on the left, and on the right the step about to be applied to it.
 
-      = \x : Nat @twice(@Nat.succ(), x)
+      = (x: Nat) => twice<(n: Nat) => succ n, x>
 
       The two columns are a pair. Each line's term is the term before that line's reason is applied, so a line reads across as "from this, apply that"; the next left is what applying it produced. The subterm the reason concerns is marked on the left, so the eye can track which piece each rule is about. Nothing repeats the context and nothing repeats a type, because everything is said once.
 
-      Three kinds of reason move the term along. A binder hands its annotation to the context, so the next left has lost it. A constant gets its type, so a call of no arguments drops its brackets, being a name by then. A call that has a body is replaced by what it reduces to. Between them they take the term from what was written to its normal form, which is why there is no separate reduction underneath.
+      Three kinds of reason move the term along. A binder hands its annotation to the context, so the next left has lost it. A constant gets its type. A call that has a body is replaced by what it reduces to. Between them they take the term from what was written to its normal form, which is why there is no separate reduction underneath.
 
       Typing a call and contracting it are one event, so they are one line: the reason names the call it settles, and the next left is what that call became.
 
-      = \f : Nat -> Nat \x : Nat f (f x)
+      = (f: Nat -> Nat) => (x: Nat) => f (f x)
 
-      A variable gets no line at all. Its type came from the context, and the context was stated — by the opening line, or by the binder that put it there — so a line for it would say something the reader has already been told. A constant met a second time goes the same way, unless it unfolds and so moves the term.
+      A variable gets no line at all. Its type came from the context, and the context was stated — by the binder that put it there — so a line for it would say something the reader has already been told. A constant met a second time goes the same way, unless it unfolds and so moves the term.
 
       The walk is leftmost, so the lines read in the order the term reads, and a subterm is settled only once its own parts are. A closed term starts on its first binder or first settled subterm; there is no empty opening line.
 
       Where the term itself is the call being settled, there is one line more for the normal form. A reason is about the subterm its rule was applied to, so that one speaks of the term before it contracted — and since reducing a term does not change its type, the normal form can be put under that type with no rule beside it. Either way the block ends on what the term now is, under the type it has.
 
-      f : Nat -> Nat, x : Nat = f (f x)
-
-      A term with free variables opens with the context its params declared. That is the only place the context is written out in full. A closed term opens with nothing, just itself as it was written.
-
-      = @twice(@Nat.succ(), @Nat.zero())
+      = twice<(n: Nat) => succ n, zero>
 
       The reduction can be worked out in advance because it is bound to finish — in the simply typed calculus there is no way left to write one that runs forever, which is exactly what types bought.
 
-      = @twice(@Nat.succ(), @Nat.succ())
+      = twice<(n: Nat) => succ n, two>
 
       A term that does not type is not reduced at all. There is no derivation to show for one either, since a step resting on a subterm with no type proves nothing, so the block falls back to the goal it set out to prove, written out in full, and the reason it could not. A type error is the one thing that is not a compile error: it leaves a perfectly good note, and a note is written before it is correct, so it is reported in the block rather than in place of the page.
 
       An argument of the wrong type:
 
-      = @Nat.succ() @Nat.succ()
+      = succ ((n: Nat) => n)
 
       Applying something that is not a function:
 
-      = @Nat.zero() @Nat.zero()
+      = zero zero
 
       A type standing where a term belongs:
 
@@ -208,114 +229,114 @@ Types and terms
 
       A definition is checked before its name is in scope, so a type error there stops the constant being spent anywhere else. #broken below declares Nat and is defined by a function, so neither its own term line nor any call to it has a type, and it never unfolds.
 
-      @broken : Nat
-        A constant that does not have the type it claims, left here on purpose.
+      broken<x: Nat>: Nat = (y: Nat) => x
 
-        x : Nat = \y : Nat x
-
-      = @broken(@Nat.zero())
+      = broken<zero>
 
   The second order
-    A binder annotated with a universe abstracts over a type rather than over a term, and what it takes is written where an argument is written. Universe polymorphism is explicit: level parameters on the definition, and levels written at every call. Nat : Type\<0\> is Sort\<1\>, so the identity at Nat is called at level 1.
+    A binder annotated with a universe abstracts over a type rather than over a term, and what it takes is written where an argument is written. Universe polymorphism is explicit where nothing says the level: level parameters on the definition, and a level written at every call that no param gives. Nat : Type_0 is Sort_1, so the identity at Nat is called at level 1.
 
-    @id<u> : &X : Sort<u> X -> X
+    id_u: (X: Sort_u) -> X -> X
       Whatever it is given, given back — at every universe.
 
-      = \X : Sort<u> \x : X x
+      = (X: Sort_u) => (x: X) => x
 
-    = @id<1>() Nat @Nat.zero()
+    = id_1 Nat zero
 
     Handing a term where a type was wanted is the same kind of mistake one level up:
 
-    = @id<1>() @Nat.zero() @Nat.zero()
+    = id_1 zero zero
 
-    The type of that binder is a \Pi, written with the \& the arrow is written with, which is why the two live under one mark: a type abstraction is an abstraction, and an instantiation is an application. The four rules are still four, and the derivation reads exactly as it did before — the only new thing in it is a type standing where a term stands.
+    The type of that binder is a \Pi, written the way the arrow is written, which is why the two are one construction: a type abstraction is an abstraction, and an instantiation is an application. The four rules are still four, and the derivation reads exactly as it did before — the only new thing in it is a type standing where a term stands.
 
     A type gets no line of its own in a derivation, for the reason a variable gets none: it is not a term and has no type, so the rule that reads it has already said what it did with it.
 
-    = \X : Type<0> \x : X x
+    = (X: Type_0) => (x: X) => x
 
-    What tells @id\<1\>() Nat from @twice(...) is not the shape, which is the same shape. It is that \Nat was declared a type and so can only be one. Nothing in the language is inferred, so by the time an argument is read it is already settled which it is, and a bracket is settled by what it opens.
+    What tells id_1 Nat from twice<…> is not the shape. It is that \Nat was declared a type and so can only be one. Nothing in the language is inferred, so by the time an argument is read it is already settled which it is, and a name is settled by what is in scope.
 
-    Into Prop, instantiation is impredicative: a \Pi over Prop may be instantiated at any type at all, quantified ones and itself included. Over Type\<ℓ\> the same move is predicative, so self-application needs Prop.
+    Into Prop, instantiation is impredicative: a \Pi over Prop may be instantiated at any type at all, quantified ones and itself included. Over Type_ℓ the same move is predicative, so self-application needs Prop.
 
-    @idP : &X : Prop X -> X
+    idP: (X: Prop) -> X -> X
       The identity again, now over propositions.
 
-      = \X : Prop \x : X x
+      = (X: Prop) => (x: X) => x
 
-    = @idP() (&X : Prop X -> X) @idP()
+    = idP ((X: Prop) -> X -> X) idP
 
-    Two types are the same up to the name a \Pi binds, so a definition declared with one name and written with another still matches. With operators they are the same up to reduction too: a type written as a redex is the type it reduces to, and (conv) is the rule that says so. Cumulativity is the other way a type may stand where another was wanted: Prop ≤ Type<0> ≤ Type<1> ≤ …, and (cumul) is the rule that says so.
+    Two types are the same up to the name a \Pi binds, so a definition declared with one name and written with another still matches. With operators they are the same up to reduction too: a type written as a redex is the type it reduces to, and (conv) is the rule that says so. Cumulativity is the other way a type may stand where another was wanted: Prop ≤ Type_0 ≤ Type_1 ≤ …, and (cumul) is the rule that says so.
 
-    A param annotated Type<0> opens a type variable, which is how a term line says what it is polymorphic in, and a definition with one takes a type at every call. What is put in reaches the params after it and the declared type with them.
+    A param annotated Type_0 opens a type variable, which is how a definition says what it is polymorphic in, and a definition with one takes a type at every call. What is put in reaches the params after it and the declared type with them.
 
-    @ap : Y
+    ap<X: Type_0, Y: Type_0, f: X -> Y, x: X>: Y
       A function, and something to give it.
 
-      X : Type<0>, Y : Type<0>, f : X -> Y, x : X = f x
+      = f x
 
-    = @ap(Nat, Nat, @Nat.succ(), @Nat.zero())
+    = ap<Nat, Nat, (n: Nat) => succ n, zero>
 
     A type can stand inside a term but cannot be the whole of one. A universe is its sort, a term line is for terms, and a line whose term comes out at a universe is reported like any other type error.
 
   Types depending on types
-    Type<0> may stand in an arrow, and then the arrow is a kind: the type of a type operator. The same binder, the same application, and the same four rules that worked a level down work here — what changed is only which pairs of sorts (form) will take.
+    Type_0 may stand in an arrow, and then the arrow is a kind: the type of a type operator. The same binder, the same application, and the same four rules that worked a level down work here — what changed is only which pairs of sorts (form) will take.
 
-    @List : Type<0> -> Type<0>
+    List: Type_0 -> Type_0
       A type from a type, as the identity on types.
 
-      = \X : Type<0> X
+      = (X: Type_0) => X
 
-    = \x : List Nat x
+    = (x: List Nat) => x
 
     What List Nat is, once it has been applied, is Nat — so a term of one is a term of the other, and the derivation that says so ends on (conv) when the declaration asked for Nat and the body still said List Nat.
 
-    @one : Nat
+    one: Nat
       Zero, under a type that only looks different.
 
-      = (\X : Type<0> \x : X x) (List Nat) @Nat.zero()
+      = ((X: Type_0) => (x: X) => x) (List Nat) zero
 
   Types depending on terms
-    The last edge is a type depending on a term. An inductive family is parameterised by types and indexed by terms: after the colon of its head come the indices, as arrows, and then the universe it lands in. \$Vec below takes a universe level u, a parameter A for the elements, and a \Nat index for the length.
+    The last edge is a type depending on a term. An inductive family is parameterised by types and indexed by terms: the params go in the angle brackets of its head, and after the colon come the indices, as arrows, and then the universe it lands in. Vec below takes a parameter A for the elements, a type in some universe u, and a \Nat index for the length.
 
-    $Vec<u> (A : Type<u>) : $Nat -> Type<u>
-      Lists that know their length. Each constructor says which length it builds, and the recursor @Vec has to be told the length of what it takes apart.
+    Vec<A: Type_u>: Nat -> Type_u
+      Lists that know their length. Each constructor says which length it builds, and the recursor Vec.rec has to be told the length of what it takes apart.
 
-      @Vec.nil : $Vec<u>(A, @Nat.zero())
+      nil: Vec<A, zero> = _
 
-      @Vec.cons : A -> &n : $Nat $Vec<u>(A, n) -> $Vec<u>(A, @Nat.succ() n)
-        An element, a length, and a vector of that length make a vector one longer.
+      cons: A -> (n: Nat) -> Vec<A, n> -> Vec<A, succ n> = _
 
-    A family with universe levels is always written with its sigil and its levels, and its params and indices go in the brackets: Nat : Type\<0\>, so vectors of numbers are \$Vec\<0\>(Nat, n). There is no level inference, and no bare Vec.
+    A family is written with its name and its params and indices in angle brackets: vectors of numbers are Vec<Nat, n>. Its universe level u is not written, since A says it: Nat : Type_0, so u is 0. A constructor takes the params of its family the same way, and its fields are applied beside it. There is no bare Vec, since a family has to be given the params its level is read from.
 
-    = @Vec.cons<0>() Nat @Nat.zero() @Nat.zero() (@Vec.nil<0>() Nat)
+    = Vec.cons<Nat> zero zero Vec.nil<Nat>
 
     The index is checked like any other argument, so a vector of length zero is not one of length one:
 
-    = @Vec.cons<0>() Nat @Nat.zero() (@Nat.succ() @Nat.zero()) (@Vec.nil<0>() Nat)
+    = Vec.cons<Nat> zero (succ zero) Vec.nil<Nat>
 
-    A param of a term line may be indexed by one before it, which is how a length gets a name. Applying a dependent function puts the argument into the codomain, so the type of what follows depends on the number given.
+    A binder over a term may be indexed by one before it, which is how a length gets a name. Applying a dependent function puts the argument into the codomain, so the type of what follows depends on the number given.
 
-    = \n : Nat \xs : $Vec<0>(Nat, n) xs
+    = (n: Nat) => (xs: Vec<Nat, n>) => xs
 
-    The recursor takes the params, a motive over every length and every vector of it, one method per constructor, then the length and the vector. The motive here ignores both and returns \Nat, so this is the length again, computed rather than read off the type; by ι each @Vec.cons becomes a @Nat.succ, with the recursor called again at the shorter length.
+    The recursor takes the params, then the index and the vector, then a motive over every length and every vector of it, and one method per constructor. The motive here ignores both and returns \Nat, so this is the length again, computed rather than read off the type; by ι each Vec.cons becomes a Nat.succ, with the recursor called again at the shorter length. Called on the vector itself, the length and the params are read off its type, so only the motive and the methods are written.
 
-    = @Vec<0, 1>(Nat, \n : Nat \xs : $Vec<0>(Nat, n) Nat, @Nat.zero(), \a : Nat \n : Nat \xs : $Vec<0>(Nat, n) \ih : Nat @Nat.succ() ih, @Nat.succ() @Nat.zero(), @Vec.cons<0>() Nat @Nat.zero() @Nat.zero() (@Vec.nil<0>() Nat))
+    = (Vec.cons<Nat> zero zero Vec.nil<Nat>).rec<(k: Nat) => (ys: Vec<Nat, k>) => Nat, zero, (a: Nat) => (n: Nat) => (ys: Vec<Nat, n>) => (ih: Nat) => succ ih>
 
   Propositions as an inductive
     A family may land in Prop. Equality is the proposition with exactly one way to prove it, that a thing equals itself, and its index is the other side of the equation.
 
-    $Eq<u> (A : Sort<u>) (a : A) : A -> Prop
+    Eq<A: Sort_u, a: A>: A -> Prop
       Equality at a over A, indexed by what a is said to equal.
 
-      @Eq.refl : $Eq<u>(A, a, a)
+      refl: Eq<A, a, a> = _
 
-    = @Eq.refl<1>() Nat @two()
+    = Eq.refl<Nat, two>
 
-    The recursor of a family in Prop eliminates only into Prop: its motive returns Prop, and it takes no level of its own for a larger universe. That is what keeps a proof from being inspected for anything but another proof. Into Prop it is transport: a proof of P at zero, and a proof that zero equals zero, give a proof of P at zero, and at @Eq.refl it reduces to the proof it was given.
+    A family in Prop eliminates into any universe only when it is a subsingleton: it has no constructor, or one whose fields are all proofs or are fixed by the indices it builds. Eq is one, since refl has no fields, so its recursor takes a motive at any level. Or has two constructors, so its recursor can only return a proof: otherwise a function could tell its two proofs apart. Into Prop it is transport: a proof of P at zero, and a proof that zero equals zero, give a proof of P at zero, and at Eq.refl it reduces to the proof it was given.
 
-    P : Nat -> Prop, h : P @Nat.zero() = @Eq<1>(Nat, @Nat.zero(), \i : Nat \e : $Eq<1>(Nat, @Nat.zero(), i) P i, h, @Nat.zero(), @Eq.refl<1>() Nat @Nat.zero())
+    P: Nat -> Prop = _
+
+    h: P zero = _
+
+    = Eq.refl<Nat, zero>.rec<(i: Nat) => (e: Eq<Nat, zero, i>) => P i, h>
 
 Mathematics in prose
   Let \alpha be the learning rate and \n the number of steps, so that after \n updates the error is on the order of \epsilon.

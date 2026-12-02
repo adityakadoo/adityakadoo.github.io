@@ -809,6 +809,26 @@ html:has(#article-player) .article-player-play {
     margin: 0 0 0.25em 0;
 }
 
+.content .definition-status {
+    margin: 0.25em 0;
+    padding: 0.2em 0.6em;
+    font-size: 0.85em;
+    border-left: 3px solid currentColor;
+}
+
+.content .definition-status-ok {
+    color: #1a7f37;
+}
+
+.content .definition-status-warn {
+    color: #b35900;
+}
+
+.content .definition-status code,
+.content .definition-status-rec {
+    color: var(--text);
+}
+
 .content .definition-body {
     margin: 0;
 }
@@ -963,6 +983,14 @@ html[data-term-view='math'] p.term-view-math.definition-head {
     background: transparent;
     color: inherit;
     padding: 0;
+}
+
+/* A keyword in the raw and code readings (Prop, Type, Sort, Unit, Void, Prod, rec, max, imax) is
+   set in the sans face the maths reading gives it with \mathsf, so it is told apart at a glance. */
+.content .kw {
+    font-family: var(--font-heading, sans-serif);
+    font-style: normal;
+    font-weight: 600;
 }
 
 .astro-code {

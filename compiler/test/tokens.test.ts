@@ -22,8 +22,10 @@ test('a dotted member folds into the constant name with no space before the dot'
   assert.deepEqual(toks('@Nat.succ()'), ['const:Nat.succ', 'open:(', 'close:)']);
   // A space breaks the fold: `@Nat` then text `.` then `zero`.
   assert.deepEqual(toks('@Nat .zero'), ['const:Nat', 'text:.', 'iden:zero']);
-  // One member at most: a second dot is text.
-  assert.deepEqual(toks('@A.b.c'), ['const:A.b', 'text:.', 'iden:c']);
+  // Every member folds in: `const : "@" iden member*`.
+  assert.deepEqual(toks('@A.b.c'), ['const:A.b.c']);
+  // After anything but a constant the dot stays text, for the parser to read as a member call.
+  assert.deepEqual(toks('a.Add(b)'), ['iden:a', 'text:.', 'iden:Add', 'open:(', 'iden:b', 'close:)']);
 });
 
 test('dollar escapes like other non-identifier characters', () => {
@@ -65,26 +67,24 @@ test('an arrow is one token, and a lone dash is still text', () => {
   assert.deepEqual(toks('a - b'), ['iden:a', 'text:-', 'iden:b']);
 });
 
-test('Prop, Type and Sort are sort keywords; levels use < > and +', () => {
-  assert.deepEqual(toks('@Nat : Type<0>'), [
-    'const:Nat',
+test('Prop, Type and Sort are sort keywords; levels follow an underscore and use , and +', () => {
+  assert.deepEqual(toks('Nat : Type_0'), [
+    'iden:Nat',
     'colon::',
     'sort:Type',
-    'lt:<',
+    'under:_',
     'number:0',
-    'gt:>',
   ]);
   assert.deepEqual(toks('Prop'), ['sort:Prop']);
   assert.deepEqual(toks('Type'), ['sort:Type']);
   assert.deepEqual(toks('Sort'), ['sort:Sort']);
-  assert.deepEqual(toks('Type_1'), ['iden:Type_1']);
-  assert.deepEqual(toks('Sort<u+1>'), [
+  assert.deepEqual(toks('Type_1'), ['sort:Type', 'under:_', 'number:1']);
+  assert.deepEqual(toks('Sort_u+1'), [
     'sort:Sort',
-    'lt:<',
+    'under:_',
     'iden:u',
     'plus:+',
     'number:1',
-    'gt:>',
   ]);
   assert.deepEqual(toks('max<a, b>'), [
     'iden:max',
@@ -100,7 +100,12 @@ test('Prop, Type and Sort are sort keywords; levels use < > and +', () => {
 test('identifiers cannot start with a digit; digits are numbers', () => {
   assert.deepEqual(toks('x1'), ['iden:x1']);
   assert.deepEqual(toks('1x'), ['number:1', 'iden:x']);
-  assert.deepEqual(toks('_x'), ['iden:_x']);
+  // An `_` is its own token: it opens a list of levels, and a definition's `= _` has no body.
+  assert.deepEqual(toks('_x'), ['under:_', 'iden:x']);
+  assert.deepEqual(toks('_'), ['under:_']);
+  // `rec` is an identifier like any other; the underscore after it opens levels.
+  assert.deepEqual(toks('x.rec_u+1'), ['iden:x', 'text:.', 'iden:rec', 'under:_', 'iden:u', 'plus:+', 'number:1']);
+  assert.deepEqual(toks('_recx'), ['under:_', 'iden:recx']);
 });
 
 // ---- escapes ----------------------------------------------------------------------------
@@ -155,8 +160,11 @@ test('a comma is structural, because a call separates its arguments with one', (
   ]);
 });
 
-test('identifiers are letters, digits and underscore, as specified', () => {
-  assert.deepEqual(toks('_a1 2'), ['iden:_a1', 'number:2']);
+test('identifiers start with a letter and go on with letters and digits, an underscore ends one', () => {
+  assert.deepEqual(toks('a1 2'), ['iden:a1', 'number:2']);
+  assert.deepEqual(toks('a_1 2'), ['iden:a', 'under:_', 'number:1', 'number:2']);
+  // After a sigil a name keeps its underscores, since prose has no levels.
+  assert.deepEqual(toks('@a_1'), ['const:a_1']);
   assert.deepEqual(toks('a+b'), ['iden:a', 'plus:+', 'iden:b']);
 });
 

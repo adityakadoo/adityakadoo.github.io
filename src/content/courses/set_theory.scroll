@@ -1,0 +1,47 @@
+---
+title: "Set Theory"
+date: 2026-11-28T22:30:00+05:30
+draft: true
+toc: true
+tags: [Math]
+description: "Notes on set theory"
+---
+
+Eq<a:Sort_u, x:a>: a->Prop
+  refl: Eq<a, x> x = _
+
+Acc<a:Sort_u, r:a->a->Prop>: a->Prop
+  intro: (x:a) -> (h: (y:a) -> r y x -> Acc<a,r> y) -> Acc<a,r> x = _
+
+Subtype<a: Type_u,p: a->Prop>: Type_u
+  mk: (val: a) -> (property: p val) -> Subtype<a,p> = _
+
+And<a: Prop,b: Prop>: Type_0 = a*b
+
+Triple1<a: Type_u, b: Type_v, c: Type_w> : Type_max<max<u,v>,w>
+  trio1 : (fst:a) -> (snd:b) -> (thd:c) -> Triple1<a,b,c> = _
+
+= (trio1<True,True,True> true true true).thd
+
+= (p:Triple1<True,True,True>) => p.thd
+
+Or<a: Prop,b: Prop>: Type_0 = a+b
+
+Exists<a: Type_0,p: a->Prop>: Type_0 = (x: a)*p x
+
+W<a: Type_u,b: a->Type_v>: Type_max<u,v>
+  sup: (x: a) -> (b x -> W<a,b>) -> W<a,b> = _
+
+PSetW_u: Type_u+1 = W<Type_u,(a: Type_u) => a>
+
+PSet_u: Type_u+1
+  mk: (a: Type_u) -> (a -> PSet_u) -> PSet_u = _
+
+  Idx: PSet_u -> Type_u
+    = (x: PSet_u) => x.rec<(s: PSet_u) => Type_u, (a: Type_u) => (f: a -> PSet_u) => (ih: a -> Type_u) => a>
+
+  elem: (x: PSet_u) -> x.Idx -> PSet_u
+    = (x: PSet_u) => x.rec<(s: PSet_u) => s.Idx -> PSet_u, (a: Type_u) => (f: a -> PSet_u) => (ih: (y: a) -> (f y).Idx -> PSet_u) => f>
+
+... PSetEquiv_u: PSet_u -> PSet_u -> Prop
+...   = (a: PSet_u) => (b: PSet_u)

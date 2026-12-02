@@ -2,7 +2,7 @@
  * Type-checking, as a derivation rather than a verdict.
  *
  * Lean-style ECC with explicit universe levels. Sorts are Sort-levels (Prop = 0,
- * Type<ℓ> = ℓ+1):
+ * Type_ℓ = ℓ+1):
  *
  *   (sort)   Γ ⊢ Sort ℓ : Sort (ℓ+1)
  *   (var)    Γ ⊢ x : σ                                if x:σ ∈ Γ
@@ -20,7 +20,6 @@
  */
 
 import {
-  arityOf,
   at,
   conv,
   formSort,
@@ -29,6 +28,7 @@ import {
   isSort,
   leq,
   levelOf,
+  nameOf as conName,
   normalizeLevel,
   normaliseAt,
   pi,
@@ -119,8 +119,6 @@ export interface Line {
   known: ReadonlySet<string>;
   /** Names standing for types, which is the face they are set in. */
   types: ReadonlySet<string>;
-  /** Full arities of inductive type formers (`$I`) in Δ, for printing partial applications. */
-  arities: ReadonlyMap<string, number>;
 }
 
 export interface Trace {
@@ -229,10 +227,6 @@ export function trace(d: Deriv, delta: Delta): Trace {
   const bare = new Set<string>();
   const known = new Set<string>();
   const types = typeNames(d.ctx, d.term, delta);
-  const arities = new Map<string, number>();
-  for (const [name, def] of Object.entries(delta)) {
-    if (isFormer(name)) arities.set(name, arityOf(def.type));
-  }
   const level = levelOf(d.type);
   let current = d.term;
   let cut = false;
@@ -246,7 +240,6 @@ export function trace(d: Deriv, delta: Delta): Trace {
       bare: new Set(bare),
       known: new Set(known),
       types,
-      arities,
     });
 
   // Always open on the written term, with no focus. Free-variable typings fill the right
@@ -473,8 +466,7 @@ function infer(ctx: Param[], term: Term, delta: Delta): Deriv {
 
     case 'const': {
       const def = delta[term.name];
-      // A type former is written with its own sigil, so it is named with it.
-      const named = isFormer(term.name) ? term.name : `@${term.name}`;
+      const named = conName(term.name);
       if (!def) return stuck(ctx, term, `"${named}" has no type here`);
       // A definition that does not have the type it declared says nothing about the type of
       // a call to it, so the call is as stuck as the definition is. Reporting it here is what
@@ -514,7 +506,7 @@ function infer(ctx: Param[], term: Term, delta: Delta): Deriv {
             got,
             want,
             delta,
-            `this has type ${showTerm(got.type)}, where "${param.name}" of "@${term.name}" is ${showTerm(want)}`,
+            `this has type ${showTerm(got.type)}, where "${param.name}" of "${conName(term.name)}" is ${showTerm(want)}`,
           ),
         );
         put.set(param.name, arg);

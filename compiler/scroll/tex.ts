@@ -23,13 +23,15 @@
  */
 import katex from 'katex';
 import type { Derived, Rule } from './check';
+import { REC, isBuiltinType } from './tokens';
 import {
-  formerSpine,
+  callOf,
   isArrow,
-  isFormer,
   isKind,
   normalizeLevel,
-  spineArgPath,
+  predecessor,
+  sugarOf,
+  type Call,
   type Level,
   type Param,
   type Path,
@@ -67,9 +69,11 @@ function isCommand(name: string): boolean {
  * `lookup` is what separates a symbol from a name, and only prose passes it (see `texOfSymbol`).
  */
 export function texOfName(name: string, face: Face = 'plain', lookup = false): string {
+  // After an underscore is a subscript, which a name after a sigil may have; and so are trailing digits.
   const cut = name.indexOf('_');
-  const base = cut < 0 ? name : name.slice(0, cut);
-  const sub = cut < 0 ? '' : name.slice(cut + 1);
+  const digits = cut < 0 ? /^(.*[A-Za-z])(\d+)$/.exec(name) : null;
+  const base = cut >= 0 ? name.slice(0, cut) : digits ? digits[1] : name;
+  const sub = cut >= 0 ? name.slice(cut + 1) : digits ? digits[2] : '';
   const head =
     base.length === 0
       ? '\\_'
@@ -89,6 +93,12 @@ export function texOfName(name: string, face: Face = 'plain', lookup = false): s
   return sub === '' ? head : `${head}_{${texOfName(sub, face, lookup)}}`;
 }
 
+/**
+ * A keyword (`Prop`, `max`, `rec`, `Unit`, …) in the face every keyword has, which is upright
+ * sans-serif, so it cannot be taken for a variable and is the same wherever it is written.
+ */
+export const texOfKeyword = (word: string) => `\\mathsf{${word}}`;
+
 /** A `\name` written in prose, which is the one place a name may name a symbol instead. */
 export const texOfSymbol = (name: string) => texOfName(name, 'plain', true);
 
@@ -103,34 +113,39 @@ export function texOfLevel(level: Level): string {
     case 'add':
       return `${texOfLevel(n.base)}+${n.n}`;
     case 'max':
-      return `\\mathrm{max}\\langle ${texOfLevel(n.a)}, ${texOfLevel(n.b)}\\rangle`;
+      return `${texOfKeyword('max')}(${texOfLevel(n.a)}, ${texOfLevel(n.b)})`;
     case 'imax':
-      return `\\mathrm{imax}\\langle ${texOfLevel(n.a)}, ${texOfLevel(n.b)}\\rangle`;
+      return `${texOfKeyword('imax')}(${texOfLevel(n.a)}, ${texOfLevel(n.b)})`;
   }
 }
 
 /** Prefer Prop / Type_ℓ / Sort_ℓ spellings for maths. */
 export function texOfSort(level: Level): string {
   const n = normalizeLevel(level);
-  if (n.l === 'num' && n.n === 0) return '\\textbf{Prop}';
-  if (n.l === 'num' && n.n >= 1) return `\\textbf{Type}_{${n.n - 1}}`;
-  if (n.l === 'add' && n.n >= 1) {
-    const pred = n.n === 1 ? n.base : ({ l: 'add', base: n.base, n: n.n - 1 } satisfies Level);
-    return `\\textbf{Type}_{${texOfLevel(pred)}}`;
-  }
-  return `\\textbf{Sort}_{${texOfLevel(n)}}`;
+  if (n.l === 'num' && n.n === 0) return texOfKeyword('Prop');
+  const pred = predecessor(n);
+  return pred ? `${texOfKeyword('Type')}_{${texOfLevel(pred)}}` : `${texOfKeyword('Sort')}_{${texOfLevel(n)}}`;
 }
 
-const texOfLevels = (levels: Level[]): string =>
-  levels.length === 0 ? '' : `\\langle ${levels.map(texOfLevel).join(',\\,')}\\rangle`;
+/**
+ * A name called, `A_u,v<B, C: D>` written as `A_{u,v}⟨B, C: D⟩`: the levels are one subscript and
+ * the arguments go between angle brackets, which is how a constant or a type former is written
+ * in maths. The name is braced first, so one that already carries a subscript of its own gains
+ * a second rather than a clash.
+ */
+const texOfCall = (name: string, levels: string[], args: string[]): string =>
+  levels.length === 0 && args.length === 0
+    ? name
+    : `{${name}}${levels.length === 0 ? '' : `_{${levels.join(',\\,')}}`}${
+        args.length === 0 ? '' : `\\left\\langle ${args.join(',\\,')}\\right\\rangle`
+      }`;
 
 /**
  * How much of a term the derivation has settled, which is what decides how it is written.
  *
- * The first two subtract something that has been said once already. A binder whose
- * annotation is in Γ does not carry it any more, and a constant whose type is known is a
- * name rather than a call waiting to be checked, so a nullary one drops its brackets.
- * Writing either of them twice is the repetition the two columns exist to remove.
+ * A binder whose annotation is in Γ does not carry it any more, since writing it twice is
+ * the repetition the two columns exist to remove. A constant whose type is settled is
+ * remembered for the trace, which gives it no second line.
  *
  * `types` is the other thing one grammar costs: a name no longer says what level it is at,
  * so the set of names standing for types comes along and the face is read off it.
@@ -142,8 +157,6 @@ export interface Display {
   known: ReadonlySet<string>;
   /** Names standing for types, which are the ones set in italics. */
   types: ReadonlySet<string>;
-  /** Full arities (params + indices) of inductive type formers (`$I`), so partial apps stay juxtaposition. */
-  arities?: ReadonlyMap<string, number>;
   /** Subterm the current step is acting on; the printer marks it for the reader. */
   focus?: Path;
   /** Mark only the binder head `x:σ` at `focus`, not the whole binder. */
@@ -186,6 +199,49 @@ const mark = (tex: string, path: Path, d?: Display): string =>
 const markAnn = (tex: string, path: Path, d?: Display): string =>
   atFocus(path, d) && d?.focusAnn ? `\\htmlClass{term-focus}{${tex}}` : tex;
 
+/**
+ * A call, written as it is read: the name with its levels as a subscript and its params in
+ * angle brackets, set on its receiver if it has one, and what is applied beside it. A former
+ * is a type, so italic; a constructor or a member is a constant, so bold; the recursor has a
+ * font of its own.
+ */
+function texOfCallTerm(c: Call, prec: number, d?: Display): string {
+  const sugar = sugarOf(c);
+  if (sugar) {
+    switch (sugar.k) {
+      case 'prod': {
+        const both = `${texOfTerm(sugar.a.term, 1.75, d, sugar.a.path)} \\times ${texOfTerm(sugar.b.term, 1.5, d, sugar.b.path)}`;
+        return prec > 1.5 ? `(${both})` : both;
+      }
+      case 'sum': {
+        const both = `${texOfTerm(sugar.a.term, 1.6, d, sugar.a.path)} + ${texOfTerm(sugar.b.term, 1.5, d, sugar.b.path)}`;
+        return prec > 1.5 ? `(${both})` : both;
+      }
+      case 'sigma':
+        return `\\Sigma ${texOfName(sugar.name, 'italic')}{:}${texOfTerm(sugar.from.term, 1, d, sugar.from.path)}.\,${texOfTerm(sugar.to.term, 1.5, d, sugar.to.path)}`;
+      case 'dpair':
+        return `\\left(${texOfName(sugar.name)}{:}${texOfTerm(sugar.from.term, 0, d, sugar.from.path)},\\, ${texOfTerm(sugar.second.term, 0, d, sugar.second.path)}\\right)`;
+      case 'tuple':
+        return `\\left(${sugar.parts.map((i) => texOfTerm(i.term, 0, d, i.path)).join(',\\,')}\\right)`;
+      case 'unit':
+        return sugar.level ? `\\left(\\right)_{${texOfLevel(sugar.level)}}` : '\\left(\\right)';
+    }
+  }
+  const face: Face = c.kind === 'former' || (c.kind === 'const' && d?.types.has(c.key)) ? 'italic' : 'bold';
+  // A keyword is set as one; so is the recursor, which is only ever called `rec`.
+  const keyword = (c.kind === 'former' && isBuiltinType(c.name)) || (c.kind === 'member' && c.name === REC);
+  const name = keyword ? texOfKeyword(c.name) : texOfName(c.name, face);
+  const head = texOfCall(
+    name,
+    c.levels.map(texOfLevel),
+    c.union.map((i) => texOfTerm(i.term, 0, d, i.path)),
+  );
+  const body = c.recv ? `${texOfTerm(c.recv.term, 3, d, c.recv.path)}.${head}` : head;
+  if (c.rest.length === 0) return body;
+  const applied = `${body}\\,${c.rest.map((r) => texOfTerm(r.term, 3, d, r.path)).join('\\,')}`;
+  return prec > 2 ? `(${applied})` : applied;
+}
+
 export function texOfTerm(t: Term, prec = 0, d?: Display, path: Path = []): string {
   const down = (i: number) => [...path, i];
   const wrap = (s: string, at: number) => (prec > at ? `(${s})` : s);
@@ -210,7 +266,7 @@ export function texOfTerm(t: Term, prec = 0, d?: Display, path: Path = []): stri
     }
     case 'pi': {
       if (isArrow(t)) {
-        out = wrap(`${texOfTerm(t.from, 2, d, down(0))} \\to ${texOfTerm(t.to, 1, d, down(1))}`, 1);
+        out = wrap(`${texOfTerm(t.from, 1.5, d, down(0))} \\to ${texOfTerm(t.to, 1, d, down(1))}`, 1);
       } else {
         const ann = `{:}${texOfTerm(t.from, 1, d, down(0))}`;
         const head = markAnn(`${texOfName(t.param, 'italic')}${ann}`, path, d);
@@ -218,34 +274,15 @@ export function texOfTerm(t: Term, prec = 0, d?: Display, path: Path = []): stri
       }
       break;
     }
-    case 'const': {
-      // A type former is a type whatever its levels are: italic, and never called with brackets.
-      if (isFormer(t.name)) {
-        out = `${texOfName(t.name.slice(1), 'italic')}${texOfLevels(t.levels)}`;
-        break;
-      }
-      const name = texOfName(t.name, d?.types.has(t.name) ? 'italic' : 'bold');
-      const lv = texOfLevels(t.levels);
-      // A settled constant of no arguments and no levels is a name, and a name takes no
-      // brackets. One with arguments or levels keeps them.
-      out =
-        t.args.length === 0 && t.levels.length === 0 && d?.known.has(t.name)
-          ? name
-          : `${name}${lv}(${t.args.map((a, i) => texOfTerm(a, 0, d, down(i))).join(',\\,')})`;
-      break;
-    }
+    case 'const':
     case 'app': {
-      // A former with levels takes its params and indices as a tuple when saturated;
-      // a partial application stays juxtaposition so it matches source syntax.
-      const spine = formerSpine(t);
-      const arity = spine ? d?.arities?.get(spine.head.name) : undefined;
-      if (spine && (arity === undefined || spine.args.length === arity)) {
-        const n = spine.args.length;
-        const args = spine.args.map((a, k) => texOfTerm(a, 0, d, spineArgPath(path, k, n)));
-        out = `${texOfTerm(spine.head)}(${args.join(',\\,')})`;
+      const c = callOf(t, path, true);
+      if (c) {
+        out = texOfCallTerm(c, prec, d);
         break;
       }
-      out = wrap(`${texOfTerm(t.fn, 2, d, down(0))}\\,${texOfTerm(t.arg, 3, d, down(1))}`, 2);
+      const f = t as Extract<Term, { t: 'app' }>;
+      out = wrap(`${texOfTerm(f.fn, 2, d, down(0))}\\,${texOfTerm(f.arg, 3, d, down(1))}`, 2);
       break;
     }
   }
@@ -271,28 +308,30 @@ const inline = (tex: string) =>
     strict: (code: string) => (code === 'htmlExtension' ? 'ignore' : 'warn'),
   });
 
-/** The head of a definition: the constant, optional levels, and the type declared for it. */
-export const renderHead = (name: string, declared?: Type, levels: string[] = []) => {
-  const lv =
-    levels.length === 0 ? '' : `\\langle ${levels.map((n) => texOfName(n, 'italic')).join(',\\,')}\\rangle`;
-  return inline(texOfName(name, 'bold') + lv + (declared ? ` : ${texOfTerm(declared)}` : ''));
-};
+/** The head of a definition: `name_{levels}⟨x: T⟩` and the type declared for it. */
+export const renderHead = (name: string, declared?: Type, levels: string[] = [], params: Param[] = []) =>
+  inline(
+    texOfCall(
+      texOfName(name, 'bold'),
+      levels.map((n) => texOfName(n, 'italic')),
+      params.map((p) => texOfParam(p.name, p.type)),
+    ) + (declared ? ` : ${texOfTerm(declared)}` : ''),
+  );
 
-/** The head of an inductive: the type former, optional levels, optional params, and its typing. */
+/** The head of an inductive: the type former with its levels and params, and its typing. */
 export const renderInductiveHead = (
   name: string,
   typing: Type,
   levels: string[] = [],
   params: Param[] = [],
-) => {
-  const lv =
-    levels.length === 0 ? '' : `\\langle ${levels.map((n) => texOfName(n, 'italic')).join(',\\,')}\\rangle`;
-  const ps =
-    params.length === 0
-      ? ''
-      : `\\,(${params.map((p) => texOfParam(p.name, p.type)).join(',\\; ')})`;
-  return inline(`${texOfName(name, 'italic')}${lv}${ps} : ${texOfTerm(typing)}`);
-};
+) =>
+  inline(
+    `${texOfCall(
+      texOfName(name, 'italic'),
+      levels.map((n) => texOfName(n, 'italic')),
+      params.map((p) => texOfParam(p.name, p.type)),
+    )} : ${texOfTerm(typing)}`,
+  );
 
 /** Inline maths for a `\name` in prose. */
 export const renderName = (name: string) => inline(texOfSymbol(name));

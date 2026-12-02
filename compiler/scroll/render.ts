@@ -31,12 +31,12 @@ import { check, trace } from './check';
 import {
   htmlCode,
   htmlRaw,
-  showCode,
+  keywordHtml,
   showCodeDerived,
   showCodeHead,
   showCodeJudgement,
-  showRaw,
   showRawDerived,
+  showRaw,
   showRawHead,
   showRawJudgement,
 } from './print';
@@ -49,7 +49,7 @@ import {
   renderTerm,
   type Display,
 } from './tex';
-import type { Type } from './term';
+import { piTelescope, type Param, type Type } from './term';
 import type { Token } from './tokens';
 
 const ESC: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -115,14 +115,14 @@ const line = (term: string, step: string) =>
 /** A code-view line: muted body, focus in red, reason as a trailing comment. */
 const codeLine = (term: string, step: string) => {
   if (!term && !step) return '';
-  if (!term) return `<div class="derivation-line"><span class="derivation-reason">${escapeHtml(step)}</span></div>`;
+  if (!term) return `<div class="derivation-line"><span class="derivation-reason">${keywordHtml(escapeHtml(step))}</span></div>`;
   if (!step) {
     return `<div class="derivation-line"><span class="derivation-term">${term}</span></div>`;
   }
   return (
     `<div class="derivation-line">` +
     `<span class="derivation-term">${term}</span>` +
-    `<span class="derivation-reason">${escapeHtml(step)}</span>` +
+    `<span class="derivation-reason">${keywordHtml(escapeHtml(step))}</span>` +
     `</div>`
   );
 };
@@ -133,7 +133,7 @@ export function renderHtml(doc: Document): Rendered {
 
   /** @param depth how many headings enclose this one; 0 is top level and renders as `h2`. */
   function blocks(list: Block[], depth: number): string {
-    return list.map((b) => block(b, depth)).join('\n');
+    return list.map((b) => block(b, depth)).filter(Boolean).join('\n');
   }
 
   function item(it: ListItem, depth: number): string {
@@ -193,23 +193,22 @@ export function renderHtml(doc: Document): Rendered {
           bare: l.bare,
           known: l.known,
           types: l.types,
-          arities: l.arities,
           focus: l.focus,
           focusAnn: l.focusAnn,
         };
-        const plain: Display = { bare: l.bare, known: l.known, types: l.types, arities: l.arities };
+        const plain: Display = { bare: l.bare, known: l.known, types: l.types };
         math.push(
           line(l.term ? renderTerm(l.term, d) : '', l.step ? renderDerived(l.step, plain) : ''),
         );
         raw.push(
           line(
-            l.term ? htmlRaw(l.term, 0, d) : '',
-            l.step ? escapeHtml(showRawDerived(l.step, plain)) : '',
+            l.term ? keywordHtml(htmlRaw(l.term, 0, d)) : '',
+            l.step ? keywordHtml(escapeHtml(showRawDerived(l.step, plain))) : '',
           ),
         );
         code.push(
           codeLine(
-            l.term ? htmlCode(l.term, 0, d) : '',
+            l.term ? keywordHtml(htmlCode(l.term, 0, d)) : '',
             l.step ? showCodeDerived(l.step, plain) : '',
           ),
         );
@@ -221,7 +220,7 @@ export function renderHtml(doc: Document): Rendered {
       }
     } else {
       math.push(line('', renderJudgement(b.params, b.term)));
-      raw.push(line('', escapeHtml(showRawJudgement(b.params, b.term))));
+      raw.push(line('', keywordHtml(escapeHtml(showRawJudgement(b.params, b.term)))));
       code.push(codeLine('', `// ${showCodeJudgement(b.params, b.term)}`));
     }
 
@@ -234,13 +233,41 @@ export function renderHtml(doc: Document): Rendered {
     });
   }
 
-  function headViews(name: string, declared?: Type, levels: string[] = []): string {
+  function headViews(name: string, declared?: Type, levels: string[] = [], params: Param[] = []): string {
     return (
       `<div class="term-views definition-heads">\n` +
-      `<p class="term-view term-view-raw definition-head definition-head-plain"><code>${escapeHtml(showRawHead(name, declared, levels))}</code></p>\n` +
-      `<p class="term-view term-view-code definition-head definition-head-plain"><code>${escapeHtml(showCodeHead(name, declared, levels))}</code></p>\n` +
-      `<p class="term-view term-view-math definition-head">${renderHead(name, declared, levels)}</p>\n` +
+      `<p class="term-view term-view-raw definition-head definition-head-plain"><code>${keywordHtml(escapeHtml(showRawHead(name, declared, levels, params)))}</code></p>\n` +
+      `<p class="term-view term-view-code definition-head definition-head-plain"><code>${keywordHtml(escapeHtml(showCodeHead(name, declared, levels, params)))}</code></p>\n` +
+      `<p class="term-view term-view-math definition-head">${renderHead(name, declared, levels, params)}</p>\n` +
       `</div>`
+    );
+  }
+
+  /** What the compiler found in an inductive, so a reader can see that it was accepted. */
+  function inductiveStatus(b: Extract<Block, { kind: 'inductive' }>): string {
+    const n = b.ctors.length;
+    const rec = b.recursor;
+    const into = rec.levels.length > b.levels.length ? 'any Sort_v' : 'Prop only';
+    const ctors = n === 0 ? 'no constructors, so it is empty' : `${n} constructor${n === 1 ? '' : 's'}: ${b.ctors.map((c) => `<code>${escapeHtml(c.name)}</code>`).join(', ')}`;
+    const members = b.children.filter((c) => c.kind === 'defn' && c.children.some((t) => t.kind === 'term' && !t.blank));
+    return (
+      `<p class="definition-status definition-status-ok" role="status">` +
+      `<strong>✓ inductive</strong> — ${ctors}; eliminates into ${into}` +
+      (members.length > 0 ? `; ${members.length} member${members.length === 1 ? '' : 's'}` : '') +
+      `<br><span class="definition-status-rec">recursor <code>${keywordHtml(`${escapeHtml(b.name)}.rec`)}</code>: <code>${keywordHtml(escapeHtml(showRaw(piTelescope(rec.params, rec.type))))}</code></span>` +
+      `</p>\n`
+    );
+  }
+
+  /** A body under a head ending in a sort that held no constructor: a constant, not an inductive. */
+  function notInductive(b: Extract<Block, { kind: 'defn' }>): string {
+    let t: Type = b.declared;
+    while (t.t === 'pi') t = t.to;
+    if (t.t !== 'sort' || b.body || b.children.length === 0) return '';
+    return (
+      `<p class="definition-status definition-status-warn" role="status">` +
+      `<strong>⚠ not an inductive</strong> — its body has no constructor (a line "name: type = _" or "name = _") ` +
+      `and no term line, so it is a plain constant with no recursor</p>\n`
     );
   }
 
@@ -253,33 +280,32 @@ export function renderHtml(doc: Document): Rendered {
       case 'list':
         return `<ul>\n${b.items.map((it) => item(it, depth)).join('\n')}\n</ul>`;
       case 'term':
-        return term(b);
+        // `= _` says nothing a reader could check, so it is left to the definition's head.
+        return b.blank ? '' : term(b);
       case 'defn':
         // Head and body are one block, because the body is the definition, not a remark on it.
         return (
           `<div class="definition">\n` +
-          `${headViews(b.name, b.declared, b.levels)}\n` +
+          `${headViews(b.owner ? b.name.slice(b.owner.length + 1) : b.name, b.declared, b.levels, b.params)}\n` +
+          notInductive(b) +
           (b.children.length > 0
             ? `<blockquote class="definition-body">\n${blocks(b.children, depth)}\n</blockquote>\n`
             : '') +
           `</div>`
         );
       case 'inductive': {
-        // Show the head as `$Name<ℓ> (params) : indices -> sort`; constructors render as defns.
-        const lv = b.levels.length === 0 ? '' : `<${b.levels.join(', ')}>`;
-        const ps = (show: (t: Type) => string) =>
-          b.params.length === 0
-            ? ''
-            : ` (${b.params.map((p) => `${p.name} : ${show(p.type)}`).join(', ')})`;
-        const raw = `$${b.name}${lv}${ps((t) => showRaw(t))} : ${showRaw(b.typing)}`;
-        const code = `${b.name}${lv}${ps((t) => showCode(t))} : ${showCode(b.typing)}`;
+        // Raw writes the head as it was typed, `Name_u<A: T>: typing`, and code puts the type
+        // in front, `typing Name_u<T A>`.
+        const raw = showRawHead(b.name, b.typing, b.levels, b.params);
+        const code = showCodeHead(b.name, b.typing, b.levels, b.params);
         return (
           `<div class="definition inductive">\n` +
           `<div class="term-views definition-heads">\n` +
-          `<p class="term-view term-view-raw definition-head definition-head-plain"><code>${escapeHtml(raw)}</code></p>\n` +
-          `<p class="term-view term-view-code definition-head definition-head-plain"><code>${escapeHtml(code)}</code></p>\n` +
+          `<p class="term-view term-view-raw definition-head definition-head-plain"><code>${keywordHtml(escapeHtml(raw))}</code></p>\n` +
+          `<p class="term-view term-view-code definition-head definition-head-plain"><code>${keywordHtml(escapeHtml(code))}</code></p>\n` +
           `<p class="term-view term-view-math definition-head">${renderInductiveHead(b.name, b.typing, b.levels, b.params)}</p>\n` +
           `</div>\n` +
+          inductiveStatus(b) +
           (b.children.length > 0
             ? `<blockquote class="definition-body">\n${blocks(b.children, depth)}\n</blockquote>\n`
             : '') +
